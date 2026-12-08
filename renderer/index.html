@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="stage">
+  <div id="bubble"></div>
+  <div id="inputbar"><input id="inp" autocomplete="off" spellcheck="false"><button id="go">▶</button></div>
+  <div id="halo"></div>
+  <div id="ringwrap"><svg id="ring" viewBox="0 0 480 480"></svg></div>
+  <img id="mascot" draggable="false" alt="">
+  <div id="label"></div>
+</div>
+<script src="renderer.js"></script>
+</body>
+</html>

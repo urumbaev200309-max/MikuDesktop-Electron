@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>Мику — настройки</title>
+<style>
+  :root { --a1: #00e5cc; --a2: #ff6fa5; }
+  body { margin: 0; padding: 22px 26px 40px; background: #0b1c20; color: #e8fbf8; font: 14px/1.4 system-ui, "Segoe UI", sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 4px; color: var(--a1); } .sub { opacity: .6; margin-bottom: 18px; }
+  h2 { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--a2); margin: 22px 0 8px; }
+  label { display: block; margin: 10px 0 4px; opacity: .85; }
+  input[type=text], input[type=password], select, textarea { width: 100%; padding: 9px 12px; background: #0e2a30; color: #fff; border: 1.5px solid #1f5560; border-radius: 10px; font: inherit; outline: none; }
+  input:focus, select:focus, textarea:focus { border-color: var(--a1); }
+  textarea { height: 84px; resize: vertical; }
+  .row { display: flex; align-items: center; gap: 10px; margin: 8px 0; } .row input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--a1); }
+  button { padding: 9px 16px; background: #0e2a30; color: var(--a1); border: 1.5px solid var(--a1); border-radius: 10px; font: inherit; cursor: pointer; transition: .15s; }
+  button:hover { background: var(--a1); color: #062; } button.rec { background: var(--a2); color: #200; border-color: var(--a2); }
+  .hk { min-width: 220px; font-weight: 700; letter-spacing: .03em; }
+  .msg { margin-top: 6px; font-size: 13px; min-height: 18px; color: var(--a2); } .ok { color: var(--a1); }
+  input[type=range] { width: 100%; accent-color: var(--a1); }
+</style>
+</head>
+<body>
+<h1>⚙ Настройки Мику</h1><div class="sub">Изменения сохраняются сразу.</div>
+
+<h2>⌨ Быстрый призыв</h2>
+<div class="row"><button id="hk" class="hk"></button><button id="hkReset">Сбросить</button></div>
+<div class="msg" id="hkMsg">Нажми кнопку и затем свою комбинацию (нужен хотя бы один модификатор: Ctrl / Alt / Shift / Win).</div>
+<div class="row"><input type="checkbox" id="summonToCursor"><span>Появляться у курсора</span></div>
+
+<h2>🧠 Нейросеть</h2>
+<label>Провайдер</label><select id="provider"></select>
+<label>API-ключ</label><input type="password" id="apiKey" placeholder="вставь ключ">
+<label>Модель (пусто — по умолчанию)</label><input type="text" id="model">
+<div id="urlBox"><label>URL (для «Свой» / переопределение)</label><input type="text" id="url" placeholder="https://…/v1/chat/completions"></div>
+<label>Характер Мику</label><textarea id="personality"></textarea>
+
+<h2>🎨 Вид и система</h2>
+<label>Размер маскота: <span id="sizeV"></span> px</label><input type="range" id="size" min="100" max="200" step="10">
+<div class="row"><input type="checkbox" id="alwaysOnTop"><span>Поверх всех окон</span></div>
+<div class="row"><input type="checkbox" id="autostart"><span>Запускать при входе в систему</span></div>
+<div class="row"><input type="checkbox" id="blip"><span>Звуки речи и меню</span></div>
+<div class="row"><button id="mLoad">📥 Загрузить свою модель (.json)</button><button id="mReset">↺ Стандартная</button></div>
+<div class="msg" id="mMsg"></div>
+<script src="settings.js"></script>
+</body>
+</html>

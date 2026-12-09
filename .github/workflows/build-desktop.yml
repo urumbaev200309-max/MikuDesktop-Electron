@@ -2,12 +2,9 @@ name: Build desktop (Windows + Linux)
 on:
   push:
     branches: [main, master]
-    tags: ['v*']
   workflow_dispatch:
 jobs:
   build:
-    permissions:
-      contents: write
     strategy:
       matrix:
         os: [windows-latest, ubuntu-latest]
@@ -23,12 +20,5 @@ jobs:
         with:
           name: miku-${{ matrix.os }}
           path: |
-            dist/*.exe
-            dist/*.AppImage
-
-      - uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/')
-        with:
-          files: |
             dist/*.exe
             dist/*.AppImage

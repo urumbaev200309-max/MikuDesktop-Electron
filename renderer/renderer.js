@@ -195,8 +195,7 @@ document.addEventListener('pointermove', (e) => {
   }
 });
 document.addEventListener('mouseleave', () => { if (ringOpen && !leaveT) leaveT = setTimeout(() => closeRing(), 450); });
-mascot.addEventListener('pointerenter', () => { wake(); if (!armed || dragging || inputOpen || ringOpen) return; hoverT = setTimeout(openRing, 90); });
-mascot.addEventListener('pointerleave', () => clearTimeout(hoverT));
+mascot.addEventListener('pointerenter', () => { wake(); });
 
 // ───────────── перетаскивание / клик ─────────────
 let down = null;
@@ -204,15 +203,15 @@ mascot.addEventListener('pointerdown', (e) => { if (e.button !== 0) return; masc
 mascot.addEventListener('pointermove', async (e) => {
   if (!down) return;
   down.dx = e.screenX - down.sx; down.dy = e.screenY - down.sy;
-  if (!down.moved && Math.hypot(down.dx, down.dy) > 4) {
-    down.moved = true; dragging = true; clearTimeout(hoverT); closeRing(true); hideBubble(); closeInput(true);
+  if (!down.moved && Math.hypot(down.dx, down.dy) > 14) {
+    down.moved = true; dragging = true; closeRing(true); hideBubble(); closeInput(true);
     const d = down; const l = await miku.dragStart(); applyLoc(l, false); d.ready = true;
   }
   if (down && down.moved && down.ready) miku.dragMove(down.dx, down.dy);
 });
 mascot.addEventListener('pointerup', (e) => {
   const d = down; down = null; if (!d) return;
-  if (d.moved) { dragging = false; miku.dragEnd(); armed = false; } else { closeRing(true); armed = false; openInput('ask'); }
+  if (d.moved) { dragging = false; miku.dragEnd(); armed = false; } else { if (ringOpen) closeRing(); else openRing(); }
 });
 
 // ───────────── реплика (печатная машинка) ─────────────

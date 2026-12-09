@@ -81,7 +81,7 @@ function createMain() {
   win.once('ready-to-show', () => win.show());
 }
 function summon() {
-  if (!win) return;
+  if (!win || win.isDestroyed()) { createMain(); return; }
   if (!win.isVisible()) win.show();
   if (cfg.summonToCursor && mode === 'compact') {
     const p = screen.getCursorScreenPoint(), s = cfg.size + 70;
@@ -185,16 +185,99 @@ async function callModel({ text, image, audio }, signal) {
 }
 function openApp(name) {
   return new Promise((resolve) => {
-    if (/[&|<>^"`$;\n\r]/.test(name)) return resolve(false);
-    if (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(name)) { shell.openExternal(/^https?:/.test(name) ? name : 'https://' + name); return resolve(true); }
+    const raw = String(name || '').trim();
+    if (!raw || /[&|<>^"`$;\n\r]/.test(raw)) return resolve(false);
+    const key = raw.toLowerCase();
+    const winMap = {
+      'блокнот': 'notepad', 'notepad': 'notepad',
+      'калькулятор': 'calc', 'calc': 'calc',
+      'проводник': 'explorer', 'файлы': 'explorer', 'explorer': 'explorer',
+      'браузер': 'https://google.com', 'хром': 'chrome', 'chrome': 'chrome',
+      'edge': 'msedge', 'firefox': 'firefox', 'терминал': 'cmd', 'cmd': 'cmd',
+      'диспетчер задач': 'taskmgr', 'настройки': 'ms-settings:'
+    };
+    const linMap = {
+      'блокнот': 'gedit', 'калькулятор': 'gnome-calculator', 'проводник': 'xdg-open ~',
+      'терминал': 'x-terminal-emulator', 'браузер': 'xdg-open https://google.com',
+      'хром': 'google-chrome', 'firefox': 'firefox'
+    };
+    const mapped = (process.platform === 'win32' ? winMap[key] : linMap[key]) || raw;
+    if (/^(https?:\/\/|ms-settings:)/i.test(mapped) || /^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(mapped)) {
+      shell.openExternal(/^(https?:|ms-settings:)/i.test(mapped) ? mapped : 'https://' + mapped);
+      return resolve(true);
+    }
     let p;
     try {
-      p = process.platform === 'win32'
-        ? spawn('cmd', ['/c', 'start', '""', name], { detached: true, stdio: 'ignore', windowsHide: true })
-        : spawn(name.toLowerCase().replace(/\s+/g, '-'), [], { detached: true, stdio: 'ignore' });
+      if (process.platform === 'win32') {
+        p = spawn('cmd', ['/c', 'start', '""', mapped], { detached: true, stdio: 'ignore', windowsHide: true });
+      } else if (mapped.startsWith('xdg-open ')) {
+        const parts = mapped.split(/\s+/);
+        p = spawn(parts[0], parts.slice(1), { detached: true, stdio: 'ignore' });
+      } else {
+        p = spawn(mapped.toLowerCase().replace(/\s+/g, '-'), [], { detached: true, stdio: 'ignore' });
+      }
     } catch { return resolve(false); }
     p.on('error', () => resolve(false)); p.unref();
     setTimeout(() => resolve(true), 350);
+  });
+}
+
+function runPcAction(act, data = {}) {
+  return new Promise((resolve) => {
+    const type = String(act || '').toLowerCase();
+    if (type === 'open_app') return openApp(data.text || data.app || '').then(resolve);
+    if (type === 'open_url') {
+      const u = String(data.text || data.url || '').trim();
+      if (u) shell.openExternal(/^https?:/.test(u) ? u : 'https://' + u);
+      return resolve(!!u);
+    }
+    if (process.platform === 'win32') {
+      const psLines = [];
+      if (type === 'type') {
+        clipboard.writeText(String(data.text || ''));
+        psLines.push("Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('^v')");
+      } else if (type === 'key') {
+        const kMap = { enter: '{ENTER}', esc: '{ESC}', tab: '{TAB}', backspace: '{BACKSPACE}', space: ' ' };
+        const k = kMap[String(data.text || 'enter').toLowerCase()] || `{${String(data.text || 'ENTER').toUpperCase()}}`;
+        psLines.push(`Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${k}')`);
+      } else if (type === 'hotkey' && Array.isArray(data.keys)) {
+        const modMap = { ctrl: '^', control: '^', alt: '%', shift: '+' };
+        let seq = '';
+        for (const k of data.keys) {
+          const lk = String(k).toLowerCase();
+          seq += modMap[lk] || (lk.length === 1 ? lk : `{${lk.toUpperCase()}}`);
+        }
+        psLines.push(`Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${seq}')`);
+      } else if (type === 'click' || type === 'double_click' || type === 'right_click') {
+        const d = screen.getPrimaryDisplay().bounds;
+        const x = Math.round(Math.min(1000, Math.max(0, Number(data.x) || 0)) / 1000 * d.width);
+        const y = Math.round(Math.min(1000, Math.max(0, Number(data.y) || 0)) / 1000 * d.height);
+        const flags = type === 'right_click' ? '0x08,0x10' : '0x02,0x04';
+        const dbl = type === 'double_click' ? '[U]::mouse_event(0x02,0,0,0,0);[U]::mouse_event(0x04,0,0,0,0);' : '';
+        psLines.push(`Add-Type -MemberDefinition '[DllImport("user32.dll")]public static extern bool SetCursorPos(int X,int Y);[DllImport("user32.dll")]public static extern void mouse_event(int f,int dx,int dy,int c,int i);' -Name U -Namespace W; [W.U]::SetCursorPos(${x},${y}); Start-Sleep -Milliseconds 60; [W.U]::mouse_event(${flags.split(',')[0]},0,0,0,0); [W.U]::mouse_event(${flags.split(',')[1]},0,0,0,0); ${dbl.replace(/\[U\]/g,'[W.U]')}`);
+      } else return resolve(false);
+      const b64 = Buffer.from(psLines.join('; '), 'utf16le').toString('base64');
+      const p = spawn('powershell', ['-NoProfile', '-EncodedCommand', b64], { windowsHide: true, stdio: 'ignore' });
+      p.on('error', () => resolve(false));
+      p.on('close', (c) => resolve(c === 0));
+      return;
+    }
+    // Linux (xdotool)
+    let args = null;
+    if (type === 'type') { clipboard.writeText(String(data.text || '')); args = ['key', 'ctrl+v']; }
+    else if (type === 'key') args = ['key', String(data.text || 'Return')];
+    else if (type === 'hotkey' && Array.isArray(data.keys)) args = ['key', data.keys.join('+')];
+    else if (type === 'click' || type === 'double_click' || type === 'right_click') {
+      const d = screen.getPrimaryDisplay().bounds;
+      const x = Math.round(Math.min(1000, Math.max(0, Number(data.x) || 0)) / 1000 * d.width);
+      const y = Math.round(Math.min(1000, Math.max(0, Number(data.y) || 0)) / 1000 * d.height);
+      const btn = type === 'right_click' ? '3' : '1';
+      args = ['mousemove', String(x), String(y), 'click', ...(type === 'double_click' ? ['--repeat', '2', btn] : [btn])];
+    }
+    if (!args) return resolve(false);
+    const p = spawn('xdotool', args, { stdio: 'ignore' });
+    p.on('error', () => resolve(false));
+    p.on('close', (c) => resolve(c === 0));
   });
 }
 async function tryOffline(t) {
@@ -213,9 +296,16 @@ ipcMain.handle('ai:ask', async (_e, req = {}) => {
   try {
     let image = null;
     if (req.screen || /(на экране|мой экран|скриншот|посмотри на экран)/i.test(text)) image = await captureScreen();
-    const raw = await callModel({ text: req.q && !text ? req.q : text, image, audio: req.audio }, abortCtl.signal);
-    const m = raw.match(/^\s*\[(\w+)\]\s*/);
-    const reply = raw.replace(/^\s*\[\w+\]\s*/, '').trim() || '…';
+    const actionHint = '\nЕсли пользователь просит выполнить действие на ПК (открыть программу/сайт, нажать, ввести текст, нажать клавишу), добавь в конец ответа JSON на отдельной строке: {"pc_action":"open_app|open_url|click|double_click|right_click|type|key|hotkey","text":"...","x":0,"y":0,"keys":[]} (координаты 0..1000).';
+    const raw = await callModel({ text: (req.q && !text ? req.q : text) + actionHint, image, audio: req.audio }, abortCtl.signal);
+    let cleanRaw = raw;
+    const jMatch = raw.match(/\{\s*"pc_action"\s*:[^}]+\}/);
+    if (jMatch) {
+      cleanRaw = raw.replace(jMatch[0], '').trim();
+      try { const actObj = JSON.parse(jMatch[0]); await runPcAction(actObj.pc_action, actObj); } catch {}
+    }
+    const m = cleanRaw.match(/^\s*\[(\w+)\]\s*/);
+    const reply = cleanRaw.replace(/^\s*\[\w+\]\s*/, '').trim() || 'Готово!';
     cfg.history.push([text || (req.audio ? '🎤 (голос)' : req.q || ''), reply]); cfg.history = cfg.history.slice(-40); saveCfg();
     return { text: reply, emotion: m ? m[1].toLowerCase() : 'neutral' };
   } catch (e) {

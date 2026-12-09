@@ -172,9 +172,10 @@ function buildRing() {
 }
 let ringOpen = false, ringClosing = false, armed = true, leaveT = null, hoverT = null;
 async function openRing() {
-  if (ringOpen || inputOpen || dragging) return;
+  if (ringOpen || dragging) return;
+  if (inputOpen) closeInput(true);
   hideBubble(); wake(); await showFull();
-  if (inputOpen || dragging) return;
+  if (dragging) return;
   buildRing(); ringOpen = true; ringClosing = false; stage.classList.remove('ring-closing'); stage.classList.add('ring-on');
   playFun('happy', 1500);
 }
@@ -187,19 +188,12 @@ function closeRing(instant) {
   setTimeout(() => { ringClosing = false; stage.classList.remove('ring-closing'); maybeCompact(); }, 230);
 }
 const dist = (e) => Math.hypot(e.clientX - ctr.x, e.clientY - ctr.y);
-document.addEventListener('pointermove', (e) => {
-  if (!armed && dist(e) > SIZE() / 2 + 40) armed = true;
-  if (ringOpen) {
-    if (dist(e) > ROUT() + 30) { if (!leaveT) leaveT = setTimeout(() => closeRing(), 450); }
-    else { clearTimeout(leaveT); leaveT = null; }
-  }
-});
-document.addEventListener('mouseleave', () => { if (ringOpen && !leaveT) leaveT = setTimeout(() => closeRing(), 450); });
 mascot.addEventListener('pointerenter', () => { wake(); });
+mascot.addEventListener('contextmenu', (e) => { e.preventDefault(); miku.settings(); });
 
 // ───────────── перетаскивание / клик ─────────────
 let down = null;
-mascot.addEventListener('pointerdown', (e) => { if (e.button !== 0) return; mascot.setPointerCapture(e.pointerId); down = { sx: e.screenX, sy: e.screenY, moved: false, ready: false, dx: 0, dy: 0 }; });
+mascot.addEventListener('pointerdown', (e) => { if (e.button !== 0) return; mascot.setPointerCapture(e.pointerId); dragging = false; down = { sx: e.screenX, sy: e.screenY, moved: false, ready: false, dx: 0, dy: 0 }; });
 mascot.addEventListener('pointermove', async (e) => {
   if (!down) return;
   down.dx = e.screenX - down.sx; down.dy = e.screenY - down.sy;
@@ -209,6 +203,9 @@ mascot.addEventListener('pointermove', async (e) => {
   }
   if (down && down.moved && down.ready) miku.dragMove(down.dx, down.dy);
 });
+function endDrag() { const d = down; down = null; if (d && d.moved) { dragging = false; miku.dragEnd(); } }
+mascot.addEventListener('pointercancel', endDrag);
+mascot.addEventListener('lostpointercapture', () => { if (down && down.moved) endDrag(); });
 mascot.addEventListener('pointerup', (e) => {
   const d = down; down = null; if (!d) return;
   if (d.moved) { dragging = false; miku.dragEnd(); armed = false; } else { if (ringOpen) closeRing(); else openRing(); }
@@ -216,14 +213,15 @@ mascot.addEventListener('pointerup', (e) => {
 
 // ───────────── реплика (печатная машинка) ─────────────
 let bubbleOn = false, typeT = null, hideT = null, audioCtx = null;
-function tick() { blip(900, .018); }
-function blip(freq = 520 + Math.random() * 240, vol = .03) {
+function tick() { blip(900, .07); }
+function blip(freq = 520 + Math.random() * 240, vol = .14) {
   if (!cfg.blip) return;
   try {
     audioCtx = audioCtx || new AudioContext();
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
     const o = audioCtx.createOscillator(), g = audioCtx.createGain();
-    o.type = 'square'; o.frequency.value = freq; g.gain.value = vol; g.gain.exponentialRampToValueAtTime(.0001, audioCtx.currentTime + .05);
-    o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime + .05);
+    o.type = 'square'; o.frequency.value = freq; g.gain.value = vol; g.gain.exponentialRampToValueAtTime(.0001, audioCtx.currentTime + .06);
+    o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime + .06);
   } catch {}
 }
 function emote(e) { if (e && e !== 'neutral' && e !== 'think') playFun(B[e] ? e : 'happy', SEC[e] || 2000); }

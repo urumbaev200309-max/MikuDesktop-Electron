@@ -1,25 +1,17 @@
 {
   "name": "miku-desktop",
-  "version": "1.0.0",
-  "description": "Мику — пиксельный ИИ-помощник для Windows и Linux",
+  "version": "3.0.0",
+  "description": "Мику — умная пиксельная помощница для Windows и Linux",
   "main": "main.js",
   "author": "Miku",
-  "license": "MIT",
-  "scripts": {
-    "start": "electron .",
-    "dist": "electron-builder --publish never",
-    "dist:win": "electron-builder --win --publish never",
-    "dist:linux": "electron-builder --linux --publish never"
-  },
-  "devDependencies": {
-    "electron": "^33.2.0",
-    "electron-builder": "^25.1.8"
-  },
+  "scripts": { "start": "electron . --no-sandbox", "test": "node test/run.js", "dist": "electron-builder" },
+  "devDependencies": { "electron": "^33.2.0", "electron-builder": "^25.1.8" },
   "build": {
     "appId": "com.miku.desktop",
     "productName": "MikuDesktop",
-    "files": ["main.js", "preload.js", "renderer/**", "package.json"],
+    "files": ["main.js", "preload.js", "engine/**", "renderer/**", "teto_model.json", "sample_model.json", "package.json"],
     "win": { "target": ["portable", "nsis"], "icon": "build/icon.png" },
-    "linux": { "target": ["AppImage"], "category": "Utility", "icon": "build/icon.png" }
+    "linux": { "target": ["AppImage"], "category": "Utility", "icon": "build/icon.png" },
+    "mac": { "target": ["dmg"], "identity": null }
   }
 }

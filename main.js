@@ -1,111 +1,86 @@
-const { app, BrowserWindow, globalShortcut, ipcMain, Tray, Menu, screen, clipboard, nativeImage,
-  dialog, desktopCapturer, Notification, session, shell } = require('electron');
+const { app, BrowserWindow, globalShortcut, ipcMain, Tray, Menu, screen, clipboard, nativeImage, dialog, desktopCapturer, Notification, session, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { spawn } = require('child_process');
+const { spawn, exec } = require('child_process');
+const { Store } = require('./engine/memory');
+const brain = require('./engine/brain');
+const { Control } = require('./engine/control');
+const { Agent } = require('./engine/agent');
+const { Permissions, CATS } = require('./engine/perms');
+const { Tools } = require('./engine/tools');
+const { PROVIDERS, resolve } = require('./engine/providers');
+const mods = require('./engine/modules');
+const rel = require('./engine/relation');
+const lines = require('./engine/lines');
+const monitor = require('./engine/monitor');
 
 if (process.platform === 'linux') {
   app.commandLine.appendSwitch('enable-transparent-visuals');
-  app.commandLine.appendSwitch('no-sandbox'); // AppImage на новых Ubuntu иначе часто не стартует
+  app.commandLine.appendSwitch('no-sandbox');
   app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
+  app.commandLine.appendSwitch('enable-features', 'WebRTCPipeWireCapturer');
 }
-const gotLock = app.requestSingleInstanceLock();
-if (!gotLock) { app.quit(); }
+if (!app.requestSingleInstanceLock()) app.quit();
 
-// ───────────── настройки ─────────────
-const PROVIDERS = [
-  { id: 'gemini', label: 'Google Gemini', url: '', model: 'gemini-3.5-flash-lite' },
-  { id: 'groq', label: 'Groq (быстрый)', url: 'https://api.groq.com/openai/v1/chat/completions', model: 'meta-llama/llama-4-scout-17b-16e-instruct' },
-  { id: 'openrouter', label: 'OpenRouter', url: 'https://openrouter.ai/api/v1/chat/completions', model: 'openrouter/free' },
-  { id: 'openai', label: 'OpenAI', url: 'https://api.openai.com/v1/chat/completions', model: 'gpt-4o-mini' },
-  { id: 'deepseek', label: 'DeepSeek', url: 'https://api.deepseek.com/chat/completions', model: 'deepseek-chat' },
-  { id: 'mistral', label: 'Mistral', url: 'https://api.mistral.ai/v1/chat/completions', model: 'mistral-small-latest' },
-  { id: 'together', label: 'Together AI', url: 'https://api.together.xyz/v1/chat/completions', model: 'meta-llama/Llama-3.3-70B-Instruct-Turbo' },
-  { id: 'xai', label: 'xAI Grok', url: 'https://api.x.ai/v1/chat/completions', model: 'grok-4-fast' },
-  { id: 'cerebras', label: 'Cerebras', url: 'https://api.cerebras.ai/v1/chat/completions', model: 'llama-3.3-70b' },
-  { id: 'sambanova', label: 'SambaNova', url: 'https://api.sambanova.ai/v1/chat/completions', model: 'Meta-Llama-3.3-70B-Instruct' },
-  { id: 'nvidia', label: 'NVIDIA NIM', url: 'https://integrate.api.nvidia.com/v1/chat/completions', model: 'meta/llama-3.3-70b-instruct' },
-  { id: 'perplexity', label: 'Perplexity', url: 'https://api.perplexity.ai/chat/completions', model: 'sonar' },
-  { id: 'custom', label: 'Свой (OpenAI-compatible)', url: '', model: '' }
-];
-const DEF = {
-  provider: 'gemini', apiKey: '', url: '', model: '',
-  personality: 'Ты — дружелюбная, живая и остроумная пиксельная Хацунэ Мику, помощник на компьютере.',
-  hotkey: 'CommandOrControl+Alt+M', summonToCursor: true, alwaysOnTop: true, autostart: false, blip: true,
-  size: 150, notes: '', history: [], pos: null
-};
-let cfg = { ...DEF };
-const cfgFile = () => path.join(app.getPath('userData'), 'settings.json');
-const modelFile = () => path.join(app.getPath('userData'), 'model.json');
-function loadCfg() { try { cfg = { ...DEF, ...JSON.parse(fs.readFileSync(cfgFile(), 'utf8')) }; } catch { cfg = { ...DEF }; } }
-function saveCfg() { try { fs.mkdirSync(path.dirname(cfgFile()), { recursive: true }); fs.writeFileSync(cfgFile(), JSON.stringify(cfg, null, 1)); } catch {} }
+let store, control, agent, perms, tools, win = null, settingsWin = null, helperWin = null, tray = null;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const userDir = () => app.getPath('userData');
+const modelFile = () => path.join(userDir(), 'model.json');
+const toWin = (ch, ...a) => { try { win && !win.isDestroyed() && win.webContents.send(ch, ...a); } catch (_) {} };
+const broadcast = (ch, ...a) => BrowserWindow.getAllWindows().forEach(w => { try { w.webContents.send(ch, ...a); } catch (_) {} });
+const modelName = () => { try { return JSON.parse(fs.readFileSync(modelFile(), 'utf8')).name || 'Мику'; } catch (_) { return 'Мику'; } };
+const line = k => lines.pick(k, modelName());
 
-// ───────────── окно маскота ─────────────
-let win = null, settingsWin = null, tray = null, mode = 'compact', loc = { x: 0, y: 0 };
-const FULL = { w: 520, h: 720, cx: 260, cy: 440 }; // сверху — реплики, в центре — маскот и круг
-function dims(m) {
-  if (m === 'full') return FULL;
-  const s = cfg.size + 70; return { w: s, h: s, cx: s / 2, cy: s / 2 };
-}
-let home = null; // где Мику стояла до открытия большого окна
-function setMode(m, keep) {
-  const b = win.getBounds();
-  let abs = { x: b.x + loc.x, y: b.y + loc.y };           // центр маскота на экране
-  const d = dims(m);
-  const wa = screen.getDisplayNearestPoint(abs).workArea;
-  if (m === 'full') {
-    if (mode !== 'full') home = { ...abs };
-    const R = Math.round((cfg.size / 2 + 20) + 100 + 16);  // радиус круга меню с запасом
-    const lo = (a, w, r) => (w >= 2 * r ? [a + r, a + w - r] : [a + w / 2, a + w / 2]);
-    const [x0, x1] = lo(wa.x, wa.width, R), [y0, y1] = lo(wa.y, wa.height, R);
-    abs = { x: clamp(abs.x, x0, x1), y: clamp(abs.y, y0, y1) };
-  } else if (home && !keep) {
-    abs = home; home = null;                               // вернулась на своё место
-  } else home = null;
-  let nx = Math.round(abs.x - d.cx), ny = Math.round(abs.y - d.cy);
-  if (m === 'full') {
-    nx = clamp(nx, wa.x, Math.max(wa.x, wa.x + wa.width - d.w));
-    ny = clamp(ny, wa.y, Math.max(wa.y, wa.y + wa.height - d.h));
-  }
-  loc = { x: abs.x - nx, y: abs.y - ny }; mode = m;
-  win.setMinimumSize(1, 1); win.setMaximumSize(9999, 9999);
-  win.setBounds({ x: nx, y: ny, width: d.w, height: d.h });
-  win.setMinimumSize(d.w, d.h); win.setMaximumSize(d.w, d.h);
-  return loc;
-}
+// ───────────── окно-оверлей ─────────────
+// Одно окно на весь рабочий стол. Прозрачные места пропускают клики насквозь (setShape), поэтому
+// размер окна никогда не меняется — меню, реплики и ввод не могут «подрезаться».
+function displayForPoint(p) { return screen.getDisplayNearestPoint(p || screen.getCursorScreenPoint()); }
 function createMain() {
-  const wa = screen.getPrimaryDisplay().workArea, s = cfg.size + 70;
-  const p = cfg.pos || { x: wa.x + wa.width - s - 40, y: wa.y + wa.height - s - 40 };
-  loc = { x: s / 2, y: s / 2 };
+  const wa = screen.getPrimaryDisplay().workArea;
   win = new BrowserWindow({
-    x: p.x, y: p.y, width: s, height: s, transparent: true, frame: false, resizable: false, hasShadow: false,
-    alwaysOnTop: cfg.alwaysOnTop, skipTaskbar: true, show: false, backgroundColor: '#00000000',
+    x: wa.x, y: wa.y, width: wa.width, height: wa.height, transparent: true, frame: false, resizable: false, movable: false, hasShadow: false,
+    skipTaskbar: true, show: false, backgroundColor: '#00000000', alwaysOnTop: !!store.settings.alwaysOnTop, fullscreenable: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false }
   });
-  win.setMinimumSize(s, s); win.setMaximumSize(s, s);
-  if (cfg.alwaysOnTop) win.setAlwaysOnTop(true, 'screen-saver');
-  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  win.setAlwaysOnTop(!!store.settings.alwaysOnTop, 'screen-saver');
+  try { win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (_) {}
+  shape([{ x: 0, y: 0, width: 1, height: 1 }]);
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => win.showInactive());
+}
+const shapeMode = () => (process.platform !== 'darwin' && win && typeof win.setShape === 'function' ? 'shape' : 'forward');
+function shape(rects) {
+  if (!win || win.isDestroyed()) return;
+  try {
+    if (shapeMode() === 'shape') win.setShape(rects.map(r => ({ x: Math.max(0, Math.round(r.x)), y: Math.max(0, Math.round(r.y)), width: Math.max(1, Math.round(r.width)), height: Math.max(1, Math.round(r.height)) })));
+  } catch (_) {}
+}
+ipcMain.on('shape:set', (_e, rects) => shape(Array.isArray(rects) && rects.length ? rects : [{ x: 0, y: 0, width: 1, height: 1 }]));
+ipcMain.on('win:ignore', (_e, v) => { try { win.setIgnoreMouseEvents(!!v, { forward: true }); } catch (_) {} });
+ipcMain.handle('win:focus', () => { try { win.focus(); win.webContents.focus(); } catch (_) {} });
+ipcMain.handle('win:hide', () => win && win.hide());
+
+function followDisplay(point) {
+  const d = displayForPoint(point), b = win.getBounds(), wa = d.workArea;
+  if (b.x !== wa.x || b.y !== wa.y || b.width !== wa.width || b.height !== wa.height) {
+    win.setBounds({ x: wa.x, y: wa.y, width: wa.width, height: wa.height });
+    toWin('display', { width: wa.width, height: wa.height });
+  }
+  return wa;
 }
 function summon() {
-  if (!win || win.isDestroyed()) { createMain(); return; }
-  if (!win.isVisible()) win.show();
-  if (cfg.summonToCursor && mode === 'compact') {
-    const p = screen.getCursorScreenPoint(), s = cfg.size + 70;
-    win.setBounds({ x: Math.round(p.x - s / 2), y: Math.round(p.y - s / 2), width: s, height: s });
-    loc = { x: s / 2, y: s / 2 };
-  }
+  if (!win) return;
+  const p = screen.getCursorScreenPoint(); const wa = followDisplay(p);
+  if (!win.isVisible()) win.showInactive();
   win.focus(); win.webContents.focus();
-  win.webContents.send('summon');
+  toWin('summon', store.settings.summonToCursor ? { x: p.x - wa.x, y: p.y - wa.y } : null);
 }
 function openSettings() {
   if (settingsWin && !settingsWin.isDestroyed()) { settingsWin.show(); settingsWin.focus(); return; }
   settingsWin = new BrowserWindow({
-    width: 560, height: 780, title: 'Мику — настройки', backgroundColor: '#0b1c20', autoHideMenuBar: true, alwaysOnTop: true,
+    width: 980, height: 720, minWidth: 760, minHeight: 560, title: 'Мику — настройки', backgroundColor: '#071a1e', autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true }
   });
   settingsWin.setMenu(null);
@@ -116,303 +91,206 @@ function createTray() {
     const img = nativeImage.createFromPath(path.join(__dirname, 'renderer', 'assets', 'miku_idle.png')).resize({ width: 24, height: 24 });
     tray = new Tray(img); tray.setToolTip('Мику');
     tray.setContextMenu(Menu.buildFromTemplate([
-      { label: 'Позвать Мику', click: summon },
-      { label: 'Настройки', click: openSettings },
-      { type: 'separator' },
-      { label: 'Выход', click: () => app.quit() }
+      { label: 'Позвать Мику', click: summon }, { label: 'Стоп', click: () => agent.stop() }, { label: 'Настройки', click: openSettings },
+      { label: 'Усыпить / разбудить', click: () => toWin('sleep') }, { type: 'separator' }, { label: 'Выход', click: () => app.quit() }
     ]));
     tray.on('click', summon);
-  } catch {}
+  } catch (_) {}
 }
-function regHotkey() {
-  globalShortcut.unregisterAll();
-  try { return globalShortcut.register(cfg.hotkey, summon); } catch { return false; }
+function regHotkeys() {
+  globalShortcut.unregisterAll(); let ok = false;
+  try { ok = globalShortcut.register(store.settings.hotkey, summon); } catch (_) {}
+  try { globalShortcut.register('CommandOrControl+Alt+X', () => { agent.stop(); toWin('say', line('stopped'), 'neutral'); }); } catch (_) {}
+  try { globalShortcut.register('CommandOrControl+Alt+Shift+Q', () => app.quit()); } catch (_) {}   // аварийный выход
+  return ok;
 }
 function applyAutostart() {
+  const s = store.settings;
   if (process.platform === 'linux') {
     const f = path.join(os.homedir(), '.config', 'autostart', 'miku-desktop.desktop');
     try {
-      if (cfg.autostart) {
-        fs.mkdirSync(path.dirname(f), { recursive: true });
-        fs.writeFileSync(f, `[Desktop Entry]\nType=Application\nName=Miku\nExec="${process.env.APPIMAGE || process.execPath}"\nX-GNOME-Autostart-enabled=true\n`);
-      } else if (fs.existsSync(f)) fs.unlinkSync(f);
-    } catch {}
-  } else app.setLoginItemSettings({ openAtLogin: !!cfg.autostart });
+      if (s.autostart) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, `[Desktop Entry]\nType=Application\nName=Miku\nExec="${process.env.APPIMAGE || process.execPath}"\nX-GNOME-Autostart-enabled=true\n`); }
+      else if (fs.existsSync(f)) fs.unlinkSync(f);
+    } catch (_) {}
+  } else app.setLoginItemSettings({ openAtLogin: !!s.autostart });
 }
-const broadcast = (ch, ...a) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send(ch, ...a));
 
-// ───────────── ИИ ─────────────
-let abortCtl = null;
-const ACTION_HINT = '\nТы умеешь управлять компьютером. Если пользователь просит действие на ПК (открыть программу/сайт, кликнуть, ввести текст, нажать клавишу), ' +
-  'ОБЯЗАТЕЛЬНО добавь после текста по одной строке JSON на каждое действие (без ``` и без пояснений), в нужном порядке: ' +
-  '{"pc_action":"open_app","text":"название"} {"pc_action":"open_url","text":"адрес"} {"pc_action":"type","text":"что ввести"} ' +
-  '{"pc_action":"key","text":"enter|esc|tab|backspace|delete|f5|up|down|left|right"} {"pc_action":"hotkey","keys":["ctrl","c"]} ' +
-  '{"pc_action":"click|double_click|right_click","x":0,"y":0} (x,y — 0..1000 от левого верхнего угла экрана; клики делай только если тебе приложен скриншот). ' +
-  'Не говори, что не умеешь управлять ПК — просто сделай действие.';
-function systemPrompt() {
-  const notes = cfg.notes.trim() ? `\nЗаметки пользователя:\n${cfg.notes.trim().slice(0, 1500)}` : '';
-  return `${cfg.personality}\nОтвечай по-русски, живо и коротко (1–4 предложения), без markdown. ` +
-    `Начинай ответ с эмоции в квадратных скобках: [happy] [sad] [angry] [surprised] [love] [laugh] [shy] [think] [wink] [neutral]. ` +
-    `Система: ${process.platform}, время: ${new Date().toLocaleString('ru-RU')}.${notes}` + ACTION_HINT;
+// ───────────── экран ─────────────
+function inputSpace() {
+  const d = displayForPoint(win && win.isVisible() ? { x: win.getBounds().x + 5, y: win.getBounds().y + 5 } : undefined), sf = d.scaleFactor || 1;
+  if (process.platform === 'darwin') return { w: d.size.width, h: d.size.height, ox: d.bounds.x, oy: d.bounds.y, d };
+  let o = { x: d.bounds.x * sf, y: d.bounds.y * sf };
+  if (process.platform === 'win32') { try { o = screen.dipToScreenPoint({ x: d.bounds.x, y: d.bounds.y }); } catch (_) {} }
+  return { w: Math.round(d.size.width * sf), h: Math.round(d.size.height * sf), ox: o.x, oy: o.y, d };
 }
-async function captureScreen() {
-  win.hide(); await sleep(200);
-  try {
-    const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-    const src = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1280, height: 800 } });
-    const pick = src.find((s) => String(s.display_id) === String(d.id)) || src[0];
-    return pick ? pick.thumbnail.toJPEG(70).toString('base64') : null;
-  } finally { win.showInactive(); }
-}
-async function callModel({ text, image, audio }, signal) {
-  const prov = PROVIDERS.find((p) => p.id === cfg.provider) || PROVIDERS[0];
-  const model = cfg.model.trim() || prov.model;
-  const hist = cfg.history.slice(-10);
-  const userText = text || (audio ? 'Ответь на то, что сказано в аудио.' : '');
-  if (prov.id === 'gemini') {
-    const contents = [];
-    hist.forEach(([u, a]) => { contents.push({ role: 'user', parts: [{ text: u }] }, { role: 'model', parts: [{ text: a }] }); });
-    const parts = [{ text: userText }];
-    if (image) parts.push({ inlineData: { mimeType: 'image/jpeg', data: image } });
-    if (audio) parts.push({ inlineData: { mimeType: audio.mime, data: audio.data } });
-    contents.push({ role: 'user', parts });
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-      method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.apiKey.trim() },
-      body: JSON.stringify({ systemInstruction: { parts: [{ text: systemPrompt() }] }, contents })
-    });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(`Gemini ${r.status}: ${(j.error && j.error.message || '').slice(0, 200)}`);
-    return ((j.candidates || [])[0]?.content?.parts || []).map((p) => p.text || '').join('').trim();
-  }
-  if (audio) throw new Error('Голосовой ввод работает с Gemini. Выбери его в настройках или пиши текстом.');
-  const url = (cfg.url.trim() || prov.url);
-  if (!url) throw new Error('Не указан URL провайдера (⚙ Настройки).');
-  const messages = [{ role: 'system', content: systemPrompt() }];
-  hist.forEach(([u, a]) => messages.push({ role: 'user', content: u }, { role: 'assistant', content: a }));
-  messages.push({ role: 'user', content: image
-    ? [{ type: 'text', text: userText }, { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + image } }]
-    : userText });
-  const r = await fetch(url, {
-    method: 'POST', signal, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.apiKey.trim() },
-    body: JSON.stringify({ model, messages })
+const pending = new Map(); let annId = 0;
+ipcMain.on('annotate:result', (_e, id, b64) => { const r = pending.get(id); if (r) { pending.delete(id); r(b64); } });
+function annotate(jpeg, marks) {
+  return new Promise(resolveP => {
+    const id = ++annId; const t = setTimeout(() => { pending.delete(id); resolveP(jpeg.toString('base64')); }, 3000);
+    pending.set(id, b64 => { clearTimeout(t); resolveP(b64 || jpeg.toString('base64')); });
+    try { helperWin.webContents.send('annotate', id, 'data:image/jpeg;base64,' + jpeg.toString('base64'), marks); } catch (_) { clearTimeout(t); pending.delete(id); resolveP(jpeg.toString('base64')); }
   });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(`${prov.label} ${r.status}: ${(j.error && (j.error.message || j.error) || '').toString().slice(0, 200)}`);
-  return (j.choices?.[0]?.message?.content || '').trim();
 }
-function openApp(name) {
-  return new Promise((resolve) => {
-    const raw = String(name || '').trim();
-    if (!raw || /[&|<>^"`$;\n\r]/.test(raw)) return resolve(false);
-    const key = raw.toLowerCase();
-    const winMap = {
-      'блокнот': 'notepad', 'notepad': 'notepad',
-      'калькулятор': 'calc', 'calc': 'calc',
-      'проводник': 'explorer', 'файлы': 'explorer', 'explorer': 'explorer',
-      'браузер': 'https://google.com', 'хром': 'chrome', 'chrome': 'chrome',
-      'edge': 'msedge', 'firefox': 'firefox', 'терминал': 'cmd', 'cmd': 'cmd',
-      'диспетчер задач': 'taskmgr', 'настройки': 'ms-settings:'
-    };
-    const linMap = {
-      'блокнот': 'gedit', 'калькулятор': 'gnome-calculator', 'проводник': 'xdg-open ' + os.homedir(),
-      'терминал': 'x-terminal-emulator', 'браузер': 'xdg-open https://google.com',
-      'хром': 'google-chrome', 'firefox': 'firefox'
-    };
-    const mapped = (process.platform === 'win32' ? winMap[key] : linMap[key]) || raw;
-    if (/^(https?:\/\/|ms-settings:)/i.test(mapped) || (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(mapped) && !/\.(exe|lnk|msc|bat|cmd|app|sh|appimage)$/i.test(mapped))) {
-      shell.openExternal(/^(https?:|ms-settings:)/i.test(mapped) ? mapped : 'https://' + mapped);
-      return resolve(true);
+/** o: { marks, view:{x0,y0,w,h}|null, quick } — view приближает участок экрана (в 0..1000) */
+async function capture(o = {}) {
+  const sp = inputSpace(); const wasVisible = win && win.isVisible();
+  if (wasVisible) win.hide();
+  await sleep(o.quick ? 90 : 170);
+  try {
+    const k = Math.min(1, (o.view ? 2560 : 1280) / sp.w), tw = Math.round(sp.w * k), th = Math.round(sp.h * k);
+    const srcs = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: tw, height: th } });
+    const src = srcs.find(s => String(s.display_id) === String(sp.d.id)) || srcs[0];
+    if (!src) throw new Error('нет источника экрана');
+    let img = src.thumbnail;
+    const sig = img.resize({ width: 32, height: 18 }).toBitmap();
+    const base = { sig, width: sp.w, height: sp.h, ox: sp.ox, oy: sp.oy };
+    if (o.quick) return base;
+    if (o.view) {
+      const v = o.view, sz = img.getSize();
+      img = img.crop({ x: Math.round(v.x0 * sz.width / 1000), y: Math.round(v.y0 * sz.height / 1000), width: Math.max(8, Math.round(v.w * sz.width / 1000)), height: Math.max(8, Math.round(v.h * sz.height / 1000)) });
+      const cs = img.getSize(); if (cs.width < 900) img = img.resize({ width: 960 });
     }
+    const jpeg = img.toJPEG(74);
+    const [title, ui] = o.view ? ['', []] : await Promise.all([control.activeTitle().catch(() => ''), control.uiElements().catch(() => [])]);
+    const els = ui.map(e => ({ name: e.name, type: e.type, cx: (e.x + e.w / 2 - sp.ox) * 1000 / sp.w, cy: (e.y + e.h / 2 - sp.oy) * 1000 / sp.h, w: e.w * 1000 / sp.w, h: e.h * 1000 / sp.h }));
+    return { ...base, b64: await annotate(jpeg, o.marks || []), title: String(title).slice(0, 80), ui: els };
+  } finally { if (wasVisible) win.showInactive(); }
+}
+
+// ───────────── действия ОС ─────────────
+const safeName = s => /^[^&|<>^"%\r\n;`$]{1,80}$/.test(s);
+function openApp(name) {
+  return new Promise(res => {
+    if (!safeName(name || '')) return res(false);
+    if (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(name)) { shell.openExternal(/^https?:/.test(name) ? name : 'https://' + name); return res(true); }
     let p;
     try {
-      if (process.platform === 'win32') {
-        p = spawn('cmd', ['/c', 'start', '', mapped], { detached: true, stdio: 'ignore', windowsHide: true });
-      } else if (mapped.startsWith('xdg-open ')) {
-        const parts = mapped.split(/\s+/);
-        p = spawn(parts[0], parts.slice(1), { detached: true, stdio: 'ignore' });
-      } else {
-        p = spawn(mapped.toLowerCase().replace(/\s+/g, '-'), [], { detached: true, stdio: 'ignore' });
-      }
-    } catch { return resolve(false); }
-    p.on('error', () => resolve(false)); p.unref();
-    setTimeout(() => resolve(true), 350);
+      p = process.platform === 'win32' ? spawn('cmd', ['/c', 'start', '""', name], { detached: true, stdio: 'ignore', windowsHide: true })
+        : process.platform === 'darwin' ? spawn('open', ['-a', name], { detached: true, stdio: 'ignore' })
+        : spawn('sh', ['-c', `(gtk-launch "${name}" || "${name.toLowerCase().replace(/\s+/g, '-')}" || xdg-open "${name}") >/dev/null 2>&1`], { detached: true, stdio: 'ignore' });
+    } catch (_) { return res(false); }
+    p.on('error', () => res(false)); p.unref(); setTimeout(() => res(true), 400);
   });
 }
-
-// Окно Мику перехватывает фокус и клики — на время действия прячем его, иначе ввод уходит в неё саму
-async function runPcAction(act, data = {}) {
-  const type = String(act || '').toLowerCase();
-  const direct = type === 'open_app' || type === 'open_url';
-  let hid = false;
-  if (!direct && win && !win.isDestroyed() && win.isVisible()) { win.hide(); hid = true; await sleep(300); }
-  try { return await runPcActionRaw(act, data); }
-  finally { if (hid) { await sleep(150); if (win && !win.isDestroyed()) win.showInactive(); } }
+function runCommand(cmd) {
+  return new Promise(res => {
+    const bad = [/\brm\s+(-[a-z]+\s+)*(\/|~|\*)(\s|$)/i, /\bformat\b/i, /\bmkfs/i, /\bdel\s+\/[sq]/i, /\brd\s+\/s/i, /\bdd\s+.*of=\/dev/i, /:\(\)\s*\{/];
+    if (!cmd || bad.some(r => r.test(cmd))) { toWin('say', 'Эту команду я не выполню — слишком опасна.', 'angry'); return res(false); }
+    exec(cmd, { timeout: 15000, maxBuffer: 1 << 20 }, (e, out, err) => { const t = String(out || err || '').trim().slice(0, 300); if (t) toWin('say', 'Вывод: ' + t, 'neutral'); res(!e); });
+  });
 }
-let pcErr = '';
-function runPcActionRaw(act, data = {}) {
-  return new Promise((resolve) => {
-    const type = String(act || '').toLowerCase();
-    if (type === 'open_app') return openApp(data.text || data.app || '').then(resolve);
-    if (type === 'open_url') {
-      const u = String(data.text || data.url || '').trim();
-      if (u) shell.openExternal(/^https?:/.test(u) ? u : 'https://' + u);
-      return resolve(!!u);
-    }
-    if (process.platform === 'win32') {
-      const psLines = [];
-      if (type === 'type') {
-        clipboard.writeText(String(data.text || ''));
-        psLines.push("Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('^v')");
-      } else if (type === 'key') {
-        const kMap = { enter: '{ENTER}', esc: '{ESC}', tab: '{TAB}', backspace: '{BACKSPACE}', space: ' ' };
-        const k = kMap[String(data.text || 'enter').toLowerCase()] || `{${String(data.text || 'ENTER').toUpperCase()}}`;
-        psLines.push(`Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${k}')`);
-      } else if (type === 'hotkey' && Array.isArray(data.keys)) {
-        const modMap = { ctrl: '^', control: '^', alt: '%', shift: '+' };
-        let seq = '';
-        for (const k of data.keys) {
-          const lk = String(k).toLowerCase();
-          seq += modMap[lk] || (lk.length === 1 ? lk : `{${lk.toUpperCase()}}`);
-        }
-        psLines.push(`Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${seq}')`);
-      } else if (type === 'click' || type === 'double_click' || type === 'right_click') {
-        const d = screen.getPrimaryDisplay(), sf = d.scaleFactor || 1;
-        const x = Math.round(Math.min(1000, Math.max(0, Number(data.x) || 0)) / 1000 * d.bounds.width * sf);
-        const y = Math.round(Math.min(1000, Math.max(0, Number(data.y) || 0)) / 1000 * d.bounds.height * sf);
-        const [dn, up] = type === 'right_click' ? ['0x08', '0x10'] : ['0x02', '0x04'];
-        const one = `[W.U]::mouse_event(${dn},0,0,0,0); [W.U]::mouse_event(${up},0,0,0,0);`;
-        psLines.push(`Add-Type -MemberDefinition '[DllImport("user32.dll")]public static extern bool SetProcessDPIAware();[DllImport("user32.dll")]public static extern bool SetCursorPos(int X,int Y);[DllImport("user32.dll")]public static extern void mouse_event(int f,int dx,int dy,int c,int i);' -Name U -Namespace W; [void][W.U]::SetProcessDPIAware(); [void][W.U]::SetCursorPos(${x},${y}); Start-Sleep -Milliseconds 80; ${one}${type === 'double_click' ? ' Start-Sleep -Milliseconds 60; ' + one : ''}`);
-      } else return resolve(false);
-      const b64 = Buffer.from(psLines.join('; '), 'utf16le').toString('base64');
-      const p = spawn('powershell', ['-NoProfile', '-EncodedCommand', b64], { windowsHide: true, stdio: 'ignore' });
-      p.on('error', () => resolve(false));
-      p.on('close', (c) => resolve(c === 0));
-      return;
-    }
-    // Linux (xdotool)
-    let args = null;
-    if (type === 'type') { clipboard.writeText(String(data.text || '')); args = ['key', 'ctrl+v']; }
-    else if (type === 'key') args = ['key', String(data.text || 'Return')];
-    else if (type === 'hotkey' && Array.isArray(data.keys)) args = ['key', data.keys.join('+')];
-    else if (type === 'click' || type === 'double_click' || type === 'right_click') {
-      const d = screen.getPrimaryDisplay().bounds;
-      const x = Math.round(Math.min(1000, Math.max(0, Number(data.x) || 0)) / 1000 * d.width);
-      const y = Math.round(Math.min(1000, Math.max(0, Number(data.y) || 0)) / 1000 * d.height);
-      const btn = type === 'right_click' ? '3' : '1';
-      args = ['mousemove', String(x), String(y), 'click', ...(type === 'double_click' ? ['--repeat', '2', btn] : [btn])];
-    }
-    if (!args) return resolve(false);
-    const p = spawn('xdotool', args, { stdio: 'ignore' });
-    p.on('error', () => { pcErr = 'Для управления ПК на Linux нужен xdotool (sudo apt install xdotool) и сессия X11 — на Wayland не работает.'; resolve(false); });
-    p.on('close', (c) => resolve(c === 0));
+async function confirmDialog(text) {
+  toWin('say', 'Нужно подтверждение: ' + text.slice(0, 80), 'shy');
+  const r = await dialog.showMessageBox({ type: 'question', buttons: ['Разрешить', 'Отмена'], defaultId: 1, cancelId: 1, title: 'Мику просит разрешения', message: 'Выполнить действие?', detail: text, noLink: true });
+  return r.response === 0;
+}
+async function askDialog({ label, desc }) {
+  toWin('say', 'Можно мне: ' + label.toLowerCase() + '?', 'shy');
+  const r = await dialog.showMessageBox({ type: 'question', buttons: ['Разрешить на эту задачу', 'Всегда разрешать', 'Запретить'], defaultId: 0, cancelId: 2, title: 'Мику просит право', message: 'Право: ' + label, detail: desc, noLink: true });
+  return ['once', 'always', 'deny'][r.response];
+}
+
+// ───────────── агент ─────────────
+function buildAgent() {
+  perms = new Permissions({ store, confirm: confirmDialog, ask: askDialog });
+  tools = new Tools({
+    perms, control, store, trash: p => shell.trashItem(p), openPath: p => shell.openPath(p), reveal: p => shell.showItemInFolder(p),
+    notify: (t, b) => { try { new Notification({ title: t, body: b }).show(); } catch (_) {} },
+    clipboard: { read: () => clipboard.readText(), write: t => clipboard.writeText(t) }, say: (t, e) => toWin('say', t, e)
+  });
+  agent = new Agent({
+    store, brain, control, capture, confirm: confirmDialog, perms, tools, openApp, runCommand, line,
+    openUrl: async u => { if (!/^https?:\/\//i.test(u || '')) return false; await shell.openExternal(u); return true; },
+    env: a => `${new Date().toLocaleString('ru-RU')}; ОС: ${process.platform}; активное окно: ${a || 'неизвестно'}`,
+    say: (text, emo) => toWin('say', text, emo), status: (st, detail) => toWin('status', st, detail || '')
   });
 }
 async function tryOffline(t) {
-  const m = t.match(/^(?:открой|открыть|запусти|зайди в|open)\s+(.+)$/i);
-  if (m) {
-    const ok = await openApp(m[1].trim());
-    return ok ? { text: `[happy] Открываю ${m[1].trim()}!`, emotion: 'happy' } : { text: `[sad] Не нашла «${m[1].trim()}».`, emotion: 'sad' };
-  }
-  return null;
+  const m = t.match(/^(?:открой|открыть|запусти|зайди в|open)\s+(.+)$/i); if (!m) return null;
+  const name = m[1].trim();
+  if (!(await perms.check('apps', 'открыть: ' + name))) return { text: line('denied'), emotion: 'neutral' };
+  const ok = await openApp(name); perms.audit('open_app', name, ok ? 'ok' : 'не найдено');
+  return ok ? { text: `Открываю ${name}!`, emotion: 'happy' } : { text: `Не нашла «${name}».`, emotion: 'sad' };
 }
-function extractActions(raw) {
-  const actions = []; let clean = '', i = 0;
-  while (i < raw.length) {
-    if (raw[i] === '{') {
-      let depth = 0, j = i, str = false;
-      for (; j < raw.length; j++) {
-        const c = raw[j];
-        if (str) { if (c === '\\') j++; else if (c === '"') str = false; }
-        else if (c === '"') str = true; else if (c === '{') depth++; else if (c === '}' && --depth === 0) break;
-      }
-      if (depth === 0 && j < raw.length) {
-        try { const o = JSON.parse(raw.slice(i, j + 1)); if (o && o.pc_action) { actions.push(o); i = j + 1; continue; } } catch {}
-      }
-    }
-    clean += raw[i++];
-  }
-  return { clean: clean.replace(/```[a-z]*\s*```/gi, '').trim(), actions };
+async function runGoal(text, extra = {}) {
+  if (agent.running) return { busy: true };
+  const off = !extra.screen ? await tryOffline(text) : null;
+  if (off) { store.addHistory('Вы', text); store.addHistory('Мику', off.text); toWin('say', off.text, off.emotion); return { ok: true }; }
+  const goal = extra.screen && !text ? 'Посмотри на мой экран: что там происходит и чем ты можешь помочь?' : text;
+  agent.run(goal);
+  return { ok: true };
 }
-ipcMain.handle('ai:ask', async (_e, req = {}) => {
-  const text = String(req.text || '').trim();
-  if (!req.audio && !req.screen) { const off = await tryOffline(text); if (off && (off.emotion === 'happy' || !cfg.apiKey.trim())) return { text: off.text.replace(/^\[\w+\]\s*/, ''), emotion: off.emotion }; }
-  if (!cfg.apiKey.trim()) return { error: 'Мне нужен API-ключ! Открой ⚙ Настройки, выбери провайдера и вставь ключ.', emotion: 'think' };
-  abortCtl = new AbortController();
-  try {
-    let image = null;
-    if (req.screen || /(на экране|мой экран|скриншот|посмотри на экран|нажми|кликни|клик|щёлкни|щелкни|click)/i.test(text)) image = await captureScreen();
-    const raw = await callModel({ text: (req.q && !text ? req.q : text), image, audio: req.audio }, abortCtl.signal);
-    const { clean: cleanRaw, actions } = extractActions(raw);
-    let failed = false; pcErr = '';
-    for (const a of actions.slice(0, 8)) { if (!(await runPcAction(a.pc_action, a))) failed = true; await sleep(350); }
-    const m = cleanRaw.match(/^\s*\[(\w+)\]\s*/);
-    let reply = cleanRaw.replace(/^\s*\[\w+\]\s*/, '').trim() || 'Готово!';
-    if (failed) reply += '\n(Не получилось выполнить действие на ПК. ' + pcErr + ')';
-    cfg.history.push([text || (req.audio ? '🎤 (голос)' : req.q || ''), reply]); cfg.history = cfg.history.slice(-40); saveCfg();
-    return { text: reply, emotion: m ? m[1].toLowerCase() : 'neutral' };
-  } catch (e) {
-    if (e.name === 'AbortError') return { cancelled: true };
-    return { error: 'Ой, не получилось: ' + (e.message || e), emotion: 'sad' };
-  } finally { abortCtl = null; }
+ipcMain.handle('ai:ask', (_e, req = {}) => runGoal(String(req.text || '').trim(), req));
+ipcMain.handle('ai:cancel', () => { agent.stop(); toWin('status', 'idle', ''); return true; });
+ipcMain.handle('ai:voice', async (_e, audio) => {
+  try { const text = (await brain.transcribe(store.settings, audio)).trim(); if (!text) return { empty: true }; toWin('say', '«' + text + '»', 'neutral'); runGoal(text); return { ok: true, text }; }
+  catch (e) { return { error: e.message === 'NO_KEY' ? 'Нужен API-ключ Gemini в настройках.' : String(e.message).slice(0, 160) }; }
 });
-ipcMain.handle('ai:cancel', () => { if (abortCtl) abortCtl.abort(); });
+ipcMain.handle('provider:test', async (_e, patch) => {
+  const s = { ...store.settings, ...(patch || {}), keys: { ...store.settings.keys, ...((patch || {}).keys || {}) } };
+  const t0 = Date.now();
+  try { await brain.callModel(s, 'Ответь одним словом: ок', {}); return { ok: true, ms: Date.now() - t0, vision: resolve(s).vision }; }
+  catch (e) { return { ok: false, error: e.message === 'NO_KEY' ? 'нет ключа' : String(e.message).slice(0, 140) }; }
+});
 
-// ───────────── системное ─────────────
-async function cpuUsage() {
-  const snap = () => os.cpus().reduce((a, c) => { const t = Object.values(c.times).reduce((x, y) => x + y, 0); a.t += t; a.i += c.times.idle; return a; }, { t: 0, i: 0 });
-  const a = snap(); await sleep(300); const b = snap();
-  return Math.round((1 - (b.i - a.i) / Math.max(1, b.t - a.t)) * 100);
-}
+// ───────────── система ─────────────
 ipcMain.handle('sys:scan', async () => {
-  const tot = os.totalmem(), free = os.freemem(), gb = (n) => (n / 1073741824).toFixed(1);
-  const lines = [`🩺 Скан ПК`, `CPU: ${os.cpus()[0]?.model?.trim() || '?'} — загрузка ${await cpuUsage()}%`,
-    `RAM: ${gb(tot - free)} / ${gb(tot)} ГБ (${Math.round((1 - free / tot) * 100)}%)`];
-  try { const s = fs.statfsSync(os.homedir()); lines.push(`Диск: свободно ${gb(s.bavail * s.bsize)} из ${gb(s.blocks * s.bsize)} ГБ`); } catch {}
-  lines.push(`Аптайм: ${Math.floor(os.uptime() / 3600)} ч ${Math.floor(os.uptime() / 60) % 60} мин`);
-  return lines.join('\n');
+  const gb = n => (n / 1073741824).toFixed(1), tot = os.totalmem(), free = os.freemem();
+  const L = ['Скан ПК', `CPU: ${os.cpus()[0]?.model?.trim() || '?'} — загрузка ${await monitor.cpuUsage()}%`, `RAM: ${gb(tot - free)} / ${gb(tot)} ГБ (${Math.round((1 - free / tot) * 100)}%)`];
+  try { const s = fs.statfsSync(os.homedir()); L.push(`Диск: свободно ${gb(s.bavail * s.bsize)} из ${gb(s.blocks * s.bsize)} ГБ`); } catch (_) {}
+  const b = monitor.battery(); if (b) L.push(`Батарея: ${b.pct}%${b.charging ? ' (заряжается)' : ''}`);
+  L.push(`Аптайм: ${Math.floor(os.uptime() / 3600)} ч ${Math.floor(os.uptime() / 60) % 60} мин`);
+  return L.join('\n');
 });
 ipcMain.handle('sys:clipboard', () => clipboard.readText());
 ipcMain.handle('sys:timer', (_e, min) => {
-  setTimeout(() => {
-    try { new Notification({ title: 'Мику', body: `⏱ Таймер на ${min} мин закончился!` }).show(); } catch {}
-    if (win) { if (!win.isVisible()) win.showInactive(); win.webContents.send('say', `Таймер на ${min} минут закончился! Пора отдохнуть ♪`, 'happy'); }
-  }, min * 60000);
+  setTimeout(() => { try { new Notification({ title: 'Мику', body: `Таймер на ${min} мин закончился!` }).show(); } catch (_) {} if (win) { if (!win.isVisible()) win.showInactive(); toWin('say', `Таймер на ${min} минут закончился! Пора отдохнуть ♪`, 'happy'); } }, min * 60000);
+  return true;
 });
 
-// ───────────── окно / конфиг ─────────────
-ipcMain.handle('cfg:get', () => ({ ...cfg, providers: PROVIDERS, platform: process.platform }));
+// ───────────── настройки, память, модули ─────────────
+ipcMain.handle('cfg:get', () => ({ ...store.settings, providers: PROVIDERS.map(p => ({ id: p.id, label: p.label, model: p.model, url: p.url, vision: p.vision, local: !!p.local })), cats: CATS, platform: process.platform, shapeMode: shapeMode(), modelName: modelName() }));
 ipcMain.handle('cfg:save', (_e, patch = {}) => {
-  const prev = { ...cfg }, res = { ok: true, hotkeyOk: true };
-  if ('size' in patch) patch.size = clamp(Math.round(+patch.size || 150), 100, 200);
-  Object.assign(cfg, patch);
-  if ('hotkey' in patch) {
-    res.hotkeyOk = regHotkey();
-    if (!res.hotkeyOk) { cfg.hotkey = prev.hotkey; regHotkey(); }
-  }
-  if ('alwaysOnTop' in patch && win) win.setAlwaysOnTop(!!cfg.alwaysOnTop, 'screen-saver');
+  const prev = { ...store.settings }, res = { ok: true, hotkeyOk: true };
+  if ('size' in patch) patch.size = clamp(Math.round(+patch.size || 150), 100, 220);
+  store.setSettings(patch);
+  if ('hotkey' in patch) { res.hotkeyOk = regHotkeys(); if (!res.hotkeyOk) { store.setSettings({ hotkey: prev.hotkey }); regHotkeys(); } }
+  if ('alwaysOnTop' in patch && win) win.setAlwaysOnTop(!!store.settings.alwaysOnTop, 'screen-saver');
   if ('autostart' in patch) applyAutostart();
-  if ('size' in patch && win && mode === 'compact') setMode('compact');
-  saveCfg(); broadcast('cfg-changed'); return res;
+  broadcast('cfg-changed'); return res;
 });
-ipcMain.handle('win:mode', (_e, m) => setMode(m === 'full' ? 'full' : 'compact'));
-let dragBase = null;
-ipcMain.handle('win:dragStart', () => { const l = setMode('compact', true); const b = win.getBounds(); dragBase = { x: b.x, y: b.y, w: b.width, h: b.height }; return l; });
-ipcMain.on('win:dragMove', (_e, dx, dy) => { if (dragBase && win) win.setBounds({ x: Math.round(dragBase.x + dx), y: Math.round(dragBase.y + dy), width: dragBase.w, height: dragBase.h }); });
-ipcMain.on('win:dragEnd', () => { if (win && mode === 'compact') { const b = win.getBounds(); cfg.pos = { x: b.x, y: b.y }; saveCfg(); } dragBase = null; });
-ipcMain.handle('win:hide', () => win && win.hide());
+ipcMain.handle('hotkey:pause', (_e, pause) => { if (pause) globalShortcut.unregisterAll(); else regHotkeys(); });
 ipcMain.handle('win:settings', openSettings);
 ipcMain.handle('app:quit', () => app.quit());
-ipcMain.handle('hotkey:pause', (_e, pause) => { if (pause) globalShortcut.unregisterAll(); else regHotkey(); });
+ipcMain.handle('line', (_e, k) => (k === 'greet' ? lines.greeting(modelName()) : line(k)));
+ipcMain.handle('rel:get', () => { const r = rel.get(store); const st = rel.state(store); return { trust: Math.round(r.trust), name: st.name, color: st.color, tasks: r.tasks, kind: r.kind, rude: r.rude }; });
+ipcMain.handle('rel:reset', () => { store.d.relation = { trust: 60, tasks: 0, kind: 0, rude: 0, since: Date.now() }; store.save(); return true; });
+ipcMain.handle('mem:get', () => ({ facts: store.d.facts, lessons: store.d.lessons.map(l => ({ text: l.text, app: l.app, kind: l.kind, hits: l.hits })), history: store.recentHistory(30) }));
+ipcMain.handle('mem:clear', (_e, what) => { if (what === 'lessons') store.clearLessons(); else if (what === 'history') store.clearHistory(); else if (what === 'facts') { store.d.facts = []; store.save(); } return true; });
+ipcMain.handle('mem:removeFact', (_e, i) => { store.removeFact(i); return true; });
+ipcMain.handle('audit:get', () => (store.d.audit || []).slice(-80).reverse());
+ipcMain.handle('mod:list', () => mods.all(store).map(m => ({ id: m.id, title: m.title, desc: m.desc, custom: !!m.custom, on: mods.isOn(store, m.id) })));
+ipcMain.handle('mod:toggle', (_e, id, on) => { mods.setOn(store, id, !!on); return true; });
+ipcMain.handle('mod:remove', (_e, id) => { mods.removeCustom(store, id); return true; });
+ipcMain.handle('mod:aiprompt', () => { clipboard.writeText(mods.AI_PROMPT); return true; });
+ipcMain.handle('mod:import', async () => {
+  const r = await dialog.showOpenDialog(settingsWin || win, { title: 'Модуль (.json)', filters: [{ name: 'module', extensions: ['json'] }], properties: ['openFile'] });
+  if (r.canceled || !r.filePaths[0]) return { cancelled: true };
+  try { const err = mods.importJson(store, fs.readFileSync(r.filePaths[0], 'utf8')); return err ? { error: err } : { ok: true }; } catch (e) { return { error: String(e.message) }; }
+});
 
-// ───────────── своя модель Мику (miku-model JSON) ─────────────
-ipcMain.handle('model:get', () => { try { return fs.readFileSync(modelFile(), 'utf8'); } catch { return null; } });
-ipcMain.handle('model:reset', () => { try { fs.unlinkSync(modelFile()); } catch {} broadcast('model-changed'); return true; });
+// ───────────── своя модель (miku-model JSON) ─────────────
+ipcMain.handle('model:get', () => { try { return fs.readFileSync(modelFile(), 'utf8'); } catch (_) { return null; } });
+ipcMain.handle('model:reset', () => { try { fs.unlinkSync(modelFile()); } catch (_) {} broadcast('model-changed'); return true; });
+ipcMain.handle('model:preset', (_e, id) => {
+  try { fs.copyFileSync(path.join(__dirname, id === 'teto' ? 'teto_model.json' : 'sample_model.json'), modelFile()); broadcast('model-changed'); return { ok: true }; } catch (e) { return { error: e.message }; }
+});
 ipcMain.handle('model:load', async () => {
   const r = await dialog.showOpenDialog(settingsWin || win, { title: 'Модель Мику (.json)', filters: [{ name: 'miku-model', extensions: ['json'] }], properties: ['openFile'] });
   if (r.canceled || !r.filePaths[0]) return { cancelled: true };
   try {
-    const f = r.filePaths[0];
-    if (fs.statSync(f).size > 6 * 1048576) return { error: 'Файл больше 6 МБ.' };
+    const f = r.filePaths[0]; if (fs.statSync(f).size > 6 * 1048576) return { error: 'Файл больше 6 МБ.' };
     const raw = fs.readFileSync(f, 'utf8'), j = JSON.parse(raw);
     if (j.format !== 'miku-model') return { error: 'Это не miku-model (поле format).' };
     if (!j.frames || !j.frames.idle) return { error: 'Нужен кадр idle.' };
@@ -422,11 +300,20 @@ ipcMain.handle('model:load', async () => {
 
 app.on('second-instance', summon);
 app.whenReady().then(() => {
-  if (!gotLock) return;
-  loadCfg();
+  store = new Store(userDir());
+  control = new Control({ tmpDir: path.join(userDir(), 'tmp'), clipboard: { read: () => clipboard.readText(), write: t => clipboard.writeText(t) } });
   session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'media'));
   session.defaultSession.setPermissionCheckHandler((_wc, perm) => perm === 'media');
-  setTimeout(() => { createMain(); createTray(); regHotkey(); }, process.platform === 'linux' ? 300 : 0);
+  buildAgent();
+  setTimeout(() => {
+    helperWin = new BrowserWindow({ show: false, width: 100, height: 100, webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true } });
+    helperWin.loadFile(path.join(__dirname, 'renderer', 'helper.html'));
+    createMain(); createTray(); regHotkeys(); applyAutostart();
+    setInterval(async () => {                                 // мониторинг ПК: предупреждает, если что-то не так
+      if (!store.settings.monitor || agent.running || !win || !win.isVisible()) return;
+      const w = await monitor.check(); if (w) toWin('say', w.text, w.emotion);
+    }, 90000);
+  }, process.platform === 'linux' ? 350 : 0);
 });
-app.on('will-quit', () => globalShortcut.unregisterAll());
+app.on('will-quit', () => { globalShortcut.unregisterAll(); try { control.close(); } catch (_) {} });
 app.on('window-all-closed', () => {});

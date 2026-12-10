@@ -1,0 +1,247 @@
+{
+ "idle": {
+  "frames": 24,
+  "fps": 6,
+  "loop": true
+ },
+ "idle2": {
+  "frames": 24,
+  "fps": 6,
+  "loop": true
+ },
+ "idle_smile": {
+  "frames": 16,
+  "fps": 6,
+  "loop": true
+ },
+ "walk": {
+  "frames": 8,
+  "fps": 12,
+  "loop": true
+ },
+ "run": {
+  "frames": 6,
+  "fps": 14,
+  "loop": true
+ },
+ "hop": {
+  "frames": 8,
+  "fps": 12,
+  "loop": true
+ },
+ "sit": {
+  "frames": 16,
+  "fps": 6,
+  "loop": true
+ },
+ "sleep": {
+  "frames": 16,
+  "fps": 4,
+  "loop": true
+ },
+ "yawn": {
+  "frames": 14,
+  "fps": 6,
+  "loop": false
+ },
+ "wake": {
+  "frames": 10,
+  "fps": 10,
+  "loop": false
+ },
+ "stretch": {
+  "frames": 16,
+  "fps": 8,
+  "loop": false
+ },
+ "think": {
+  "frames": 16,
+  "fps": 6,
+  "loop": true
+ },
+ "work": {
+  "frames": 12,
+  "fps": 9,
+  "loop": true
+ },
+ "talk": {
+  "frames": 12,
+  "fps": 10,
+  "loop": true
+ },
+ "scan": {
+  "frames": 16,
+  "fps": 12,
+  "loop": true
+ },
+ "peek": {
+  "frames": 12,
+  "fps": 8,
+  "loop": false
+ },
+ "happy": {
+  "frames": 14,
+  "fps": 12,
+  "loop": false
+ },
+ "cheer": {
+  "frames": 12,
+  "fps": 10,
+  "loop": true
+ },
+ "wave": {
+  "frames": 16,
+  "fps": 10,
+  "loop": true
+ },
+ "clap": {
+  "frames": 8,
+  "fps": 10,
+  "loop": true
+ },
+ "surprised": {
+  "frames": 12,
+  "fps": 14,
+  "loop": false
+ },
+ "poke": {
+  "frames": 8,
+  "fps": 14,
+  "loop": false
+ },
+ "angry": {
+  "frames": 8,
+  "fps": 12,
+  "loop": true
+ },
+ "sad": {
+  "frames": 16,
+  "fps": 5,
+  "loop": true
+ },
+ "tired": {
+  "frames": 12,
+  "fps": 4,
+  "loop": true
+ },
+ "charge": {
+  "frames": 8,
+  "fps": 10,
+  "loop": true
+ },
+ "love": {
+  "frames": 16,
+  "fps": 8,
+  "loop": true
+ },
+ "shy": {
+  "frames": 12,
+  "fps": 6,
+  "loop": true
+ },
+ "dizzy": {
+  "frames": 16,
+  "fps": 10,
+  "loop": true
+ },
+ "dangle": {
+  "frames": 8,
+  "fps": 8,
+  "loop": true
+ },
+ "land": {
+  "frames": 8,
+  "fps": 16,
+  "loop": false
+ },
+ "jump": {
+  "frames": 14,
+  "fps": 14,
+  "loop": false
+ },
+ "spin": {
+  "frames": 10,
+  "fps": 14,
+  "loop": false
+ },
+ "dance_a": {
+  "frames": 8,
+  "fps": 10,
+  "loop": true
+ },
+ "dance_b": {
+  "frames": 8,
+  "fps": 10,
+  "loop": true
+ },
+ "dance_c": {
+  "frames": 16,
+  "fps": 12,
+  "loop": true
+ },
+ "nod": {
+  "frames": 8,
+  "fps": 8,
+  "loop": true
+ },
+ "sing": {
+  "frames": 12,
+  "fps": 8,
+  "loop": true
+ },
+ "appear": {
+  "frames": 12,
+  "fps": 16,
+  "loop": false
+ },
+ "disappear": {
+  "frames": 12,
+  "fps": 16,
+  "loop": false
+ },
+ "nod_yes": {
+  "frames": 8,
+  "fps": 10,
+  "loop": false
+ },
+ "shake_no": {
+  "frames": 10,
+  "fps": 12,
+  "loop": false
+ },
+ "bow": {
+  "frames": 12,
+  "fps": 9,
+  "loop": false
+ },
+ "cry": {
+  "frames": 12,
+  "fps": 8,
+  "loop": true
+ },
+ "salute": {
+  "frames": 10,
+  "fps": 10,
+  "loop": false
+ },
+ "heart_hands": {
+  "frames": 12,
+  "fps": 8,
+  "loop": false
+ },
+ "facepalm": {
+  "frames": 10,
+  "fps": 7,
+  "loop": false
+ },
+ "sneeze": {
+  "frames": 12,
+  "fps": 9,
+  "loop": false
+ },
+ "shrug": {
+  "frames": 10,
+  "fps": 8,
+  "loop": false
+ }
+}

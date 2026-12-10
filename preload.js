@@ -1,15 +1,11 @@
 const { contextBridge, ipcRenderer } = require('electron');
-const inv = (c) => (...a) => ipcRenderer.invoke(c, ...a);
-
+const INV = ['cfg:get', 'cfg:save', 'ai:ask', 'ai:voice', 'ai:cancel', 'sys:scan', 'sys:clipboard', 'sys:timer', 'model:get', 'model:load', 'model:reset', 'model:preset', 'mem:get', 'mem:clear', 'mem:removeFact',
+  'mod:list', 'mod:toggle', 'mod:import', 'mod:remove', 'mod:aiprompt', 'provider:test', 'audit:get', 'line', 'rel:get', 'win:settings', 'win:hide', 'win:focus', 'app:quit', 'hotkey:pause', 'rel:reset'];
+const SEND = ['shape:set', 'win:ignore', 'annotate:result'];
+const ON = ['say', 'status', 'summon', 'cfg-changed', 'model-changed', 'annotate', 'display', 'sleep'];
 contextBridge.exposeInMainWorld('miku', {
-  cfg: inv('cfg:get'), save: inv('cfg:save'),
-  mode: inv('win:mode'), dragStart: inv('win:dragStart'),
-  dragMove: (dx, dy) => ipcRenderer.send('win:dragMove', dx, dy),
-  dragEnd: () => ipcRenderer.send('win:dragEnd'),
-  hide: inv('win:hide'), settings: inv('win:settings'), quit: inv('app:quit'),
-  ask: inv('ai:ask'), cancel: inv('ai:cancel'),
-  scan: inv('sys:scan'), clipboard: inv('sys:clipboard'), timer: inv('sys:timer'),
-  modelLoad: inv('model:load'), modelGet: inv('model:get'), modelReset: inv('model:reset'),
-  hotkeyPause: inv('hotkey:pause'),
-  on: (ch, fn) => ipcRenderer.on(ch, (_e, ...a) => fn(...a))
+  invoke: (ch, ...a) => (INV.includes(ch) ? ipcRenderer.invoke(ch, ...a) : Promise.reject(new Error('bad channel ' + ch))),
+  send: (ch, ...a) => { if (SEND.includes(ch)) ipcRenderer.send(ch, ...a); },
+  on: (ch, fn) => { if (ON.includes(ch)) ipcRenderer.on(ch, (_e, ...a) => fn(...a)); },
+  platform: process.platform
 });

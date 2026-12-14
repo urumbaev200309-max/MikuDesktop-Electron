@@ -3,9 +3,12 @@ const { Tools } = require('./tools');
 const { resolve } = require('./providers');
 const rel = require('./relation');
 const mods = require('./modules');
+const D = require('./draw');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const GUI = new Set(['click', 'double_click', 'right_click', 'drag', 'hold', 'type', 'key', 'scroll']);
-const CHANGE_ACTIONS = new Set(['click', 'double_click', 'right_click', 'type', 'key', 'drag', 'scroll', 'open_url', 'open_app']);
+const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
+const MOD = process.platform === 'darwin' ? 'cmd' : 'ctrl';
+const GUI = new Set(['click', 'double_click', 'triple_click', 'right_click', 'middle_click', 'move', 'drag', 'hold', 'type', 'type_into', 'type_keys', 'key', 'keys', 'scroll', 'draw']);
+const CHANGE_ACTIONS = new Set(['click', 'double_click', 'triple_click', 'right_click', 'type', 'type_into', 'type_keys', 'key', 'keys', 'drag', 'scroll', 'draw', 'open_url', 'open_app']);
 const NEGATIVE = /^\s*(нет[,.! ]|не так|неправильно|не то|ты ошиб|опять не|не работает|так не надо)/i;
 const clip = (s, n) => String(s == null ? '' : s).slice(0, n);
 
@@ -15,7 +18,7 @@ function sigDiff(a, b) {
   return s / a.length;
 }
 function describe(st) {
-  const m = { click: 'нажимаю', double_click: 'двойной клик', right_click: 'правый клик', drag: 'перетаскиваю', hold: 'удерживаю', type: 'печатаю', key: 'жму клавиши', scroll: 'прокручиваю', zoom: 'смотрю ближе',
+  const m = { click: 'нажимаю', double_click: 'двойной клик', triple_click: 'тройной клик', middle_click: 'средняя кнопка', move: 'навожу курсор', type_into: 'пишу в поле', type_keys: 'печатаю по буквам', keys: 'жму сочетания', draw: 'рисую', art: 'рисую картину', screen_info: 'смотрю экраны', right_click: 'правый клик', drag: 'перетаскиваю', hold: 'удерживаю', type: 'печатаю', key: 'жму клавиши', scroll: 'прокручиваю', zoom: 'смотрю ближе',
     open_app: 'открываю приложение', open_url: 'открываю ссылку', run_command: 'команда', wait: 'жду',
     fs_list: 'смотрю папку', fs_read: 'читаю файл', fs_search: 'ищу файл', fs_write: 'пишу файл', fs_move: 'переношу файл', fs_copy: 'копирую', fs_delete: 'в корзину', win_list: 'смотрю окна', win_focus: 'переключаю окно',
     web_search: 'ищу в интернете', web_get: 'читаю страницу', volume: 'громкость', sys_info: 'смотрю систему', proc_list: 'смотрю процессы', proc_kill: 'закрываю процесс', remind: 'ставлю напоминание', clip_read: 'смотрю буфер', clip_write: 'кладу в буфер', notify: 'уведомляю', lock: 'блокирую экран' };
@@ -38,6 +41,44 @@ class Agent {
       ls.forEach(l => store.addLesson(l, this.last.app));
     }
     store.reinforce(false);
+  }
+
+
+  /** Рисование мышью по холсту: step.x,y,x2,y2 — прямоугольник холста (0..1000), step.content — JSON {svg|strokes|image, palette, brush, colors}. */
+  async _draw(step, P, shot, signal) {
+    const { control, perms } = this.d;
+    let art; try { art = JSON.parse(step.content || '{}'); } catch (_) { art = /<svg/i.test(step.content || '') ? { svg: step.content } : {}; }
+    if (typeof art === 'string' && /<svg/i.test(art)) art = { svg: art };
+    if (!art.svg && !(art.strokes && art.strokes.length) && !art.image) return { ok: false, out: 'draw: нет данных — нужен svg, strokes или image в content' };
+    const a = P(step.x, step.y), b = P(step.x2, step.y2), marks = [[step.x, step.y], [step.x2, step.y2]];
+    if (b.x - a.x < 40 || b.y - a.y < 40) return { ok: false, out: 'draw: укажи прямоугольник холста x,y (левый верх) и x2,y2 (правый низ) на скриншоте', marks };
+    const rect = { x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y }, brush = clampN(+art.brush || 6, 1, 60);
+    let layers;
+    try {
+      if (art.image) {
+        if (!this.d.loadImage) return { ok: false, out: 'draw: картинки не поддерживаются' };
+        const img = await this.d.loadImage(perms.safePath(art.image), clampN(Math.round(rect.w / brush), 40, 320));
+        layers = D.fit(D.imageToLayers(img, { colors: art.colors || 8 }), rect);
+      } else {
+        const probe = art.svg ? D.svgToShapes(art.svg) : { w: 1000, h: 1000 };
+        const k = Math.max(probe.w / rect.w, probe.h / rect.h);
+        layers = D.fit(D.artToLayers(art, brush * k), rect);
+      }
+    } catch (e) { return { ok: false, out: 'draw: ' + e.message, marks }; }
+    const total = layers.reduce((n, l) => n + l.strokes.length, 0);
+    if (!total) return { ok: false, out: 'draw: получилось 0 штрихов — проверь данные', marks };
+    if (total > 7000) return { ok: false, out: `draw: слишком много штрихов (${total}) — упрости рисунок или увеличь brush`, marks };
+    let setColor = null;
+    if (Array.isArray(art.palette) && art.palette.length) {
+      const sw = art.palette.map(p => ({ rgb: D.hexRgb(D.parseColor(p.color) || '#000000'), at: P(+p.x || 0, +p.y || 0) })); let lastSw = null;
+      setColor = async hex => {
+        const c = D.hexRgb(hex); let best = sw[0], bd = 1e9; for (const e of sw) { const d = (e.rgb[0] - c[0]) ** 2 + (e.rgb[1] - c[1]) ** 2 + (e.rgb[2] - c[2]) ** 2; if (d < bd) { bd = d; best = e; } }
+        if (best !== lastSw) { await control.click(best.at.x, best.at.y); await sleep(140); lastSw = best; }
+      };
+    }
+    this.d.status('acting', `рисую: ${total} штрихов`);
+    const res = await D.paint(control, layers, { signal, setColor, delay: 3, progress: (n, t) => this.d.status('acting', `рисую ${n}/${t}`) });
+    return { ok: true, out: res.aborted ? 'Остановилась на полпути.' : `Готово — ${res.done} штрихов${setColor ? '' : ' (одним цветом — дай palette, чтобы я меняла цвета)'}!`, marks };
   }
 
   async run(goal) {
@@ -121,7 +162,23 @@ class Agent {
             }
             case 'drag': { const a = P(step.x, step.y), b = P(step.x2, step.y2); marks = [[step.x, step.y], [step.x2, step.y2]]; await control.drag(a.x, a.y, b.x, b.y, step.amount || 600); break; }
             case 'hold': { const p = P(step.x, step.y); marks = [[step.x, step.y]]; await control.hold(p.x, p.y, step.amount || 800); break; }
-            case 'type': await control.typeText(step.text); break;
+            case 'triple_click': { const p = P(step.x, step.y); marks = [[step.x, step.y]]; await control.click(p.x, p.y, { count: 3 }); break; }
+            case 'middle_click': { const p = P(step.x, step.y); marks = [[step.x, step.y]]; await control.click(p.x, p.y, { button: 'middle' }); break; }
+            case 'move': { const p = P(step.x, step.y); marks = [[step.x, step.y]]; await control.move(p.x, p.y); break; }
+            case 'type': case 'type_into': case 'type_keys': {
+              if (step.action === 'type_into') { const p = P(step.x, step.y); marks = [[step.x, step.y]]; await control.click(p.x, p.y); await sleep(160); }
+              if (/clear|replace|замен/i.test(step.target)) { await control.key(MOD + '+a'); await sleep(70); }
+              if (step.action === 'type_keys' || /keys/i.test(step.target)) await control.typeKeys(step.text); else await control.typeText(step.text);
+              if (step.amount === 1) { await sleep(180); await control.key('enter'); }
+              break;
+            }
+            case 'keys': { const rr = await control.keys(step.text); ok = !String(rr).startsWith('err'); break; }
+            case 'draw': {
+              const r = await this._draw(step, P, shot, signal); ok = r.ok; marks = r.marks || [];
+              if (!r.ok) steps.push({ action: 'draw', target: '', ok: false, changed: true, failed: true, out: r.out });
+              else this.d.say(r.out, 'happy');
+              break;
+            }
             case 'key': { const rr = await control.key(step.text); ok = !String(rr).startsWith('err'); break; }
             case 'scroll': await control.scroll(step.amount || 3); break;
             case 'wait': await sleep(Math.min(Math.max(step.amount || 800, 200), 8000)); break;

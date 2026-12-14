@@ -80,3 +80,31 @@ const base = { thought: '', action: 'done', reply: '', emotion: '', x: 0, y: 0, 
   });
   console.log(`\n${ok} тестов пройдено`);
 })();
+// ───── новые функции v4: рисование, голос, модели, печать ─────
+(async () => {
+  const D = require('../engine/draw'), lib = require('../engine/library'), { Control } = require('../engine/control');
+  await T('рисование: SVG → слои → вписывание в холст', () => {
+    const svg = '<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="30" fill="#f00" stroke="#000"/><path d="M10 80 A 20 10 0 0 1 80 80 Q 50 40 10 80 Z" fill="#00f"/></svg>';
+    const a = D.artToLayers({ svg }, 4); assert(a.layers.length >= 2 && a.w === 100);
+    const f = D.fit(a, { x: 100, y: 100, w: 400, h: 300 }); assert(f.every(l => l.strokes.every(s => s.every(p => p[0] >= 99 && p[0] <= 501 && p[1] >= 99 && p[1] <= 401))));
+  });
+  await T('рисование: картинка → слои, исполнитель с палитрой и остановкой', async () => {
+    const w = 30, h = 20, data = new Uint8Array(w * h * 4); for (let i = 0; i < w * h; i++) data.set((i % w > 8 && i % w < 20) ? [200, 20, 20, 255] : [255, 255, 255, 255], i * 4);
+    const L = D.imageToLayers({ w, h, data }, { colors: 3 }); assert(L.layers.length === 1 && L.layers[0].color.startsWith('#c'));
+    const calls = [], colors = [], ac = new AbortController();
+    const ctl = { polyline: async (pts) => { calls.push(pts); if (calls.length === 3) ac.abort(); } };
+    const r = await D.paint(ctl, D.fit(L, { x: 0, y: 0, w: 300, h: 200 }), { setColor: async c => colors.push(c), signal: ac.signal });
+    assert(r.aborted && calls.length === 3 && colors.length === 1);
+  });
+  await T('голос и модели: проверка форматов', () => {
+    assert(lib.validateVoice({ format: 'miku-voice', mode: 'system' }) === null);
+    assert(lib.validateVoice({ format: 'x' })); assert(lib.validateVoice({ format: 'miku-voice', mode: 'fish', api_key: '' }));
+    assert(lib.validateVoice({ format: 'miku-voice', mode: 'http', http: { url: 'http://evil.com' } }));
+    assert(lib.validateModel({ format: 'miku-model', frames: { idle: ['x'] } }) === null && lib.validateModel({ format: 'miku-model', frames: {} }));
+  });
+  await T('печать: Windows-набор экранирует спецсимволы, буфер не возвращается раньше времени', async () => {
+    const cb = { v: 'старое', read() { return this.v; }, write(t) { this.v = t; } }, seen = [];
+    const c = new Control({ platform: 'linux', clipboard: cb }); c.key = async k => { seen.push([k, cb.v]); return 'ok'; };
+    const t0 = Date.now(); await c.typeText('привет'); assert(seen[0][0] === 'ctrl+v' && seen[0][1] === 'привет' && cb.v === 'старое' && Date.now() - t0 >= 450);
+  });
+})();

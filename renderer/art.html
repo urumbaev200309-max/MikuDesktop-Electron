@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>Рисунок Мику</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+html,body{margin:0;height:100%;background:#fff;overflow:hidden}
+#p{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#fff}
+img{max-width:100%;max-height:100%;clip-path:inset(0 100% 0 0);transition:clip-path 2.4s cubic-bezier(.3,.1,.2,1)}
+img.on{clip-path:inset(0 0 0 0)}
+</style></head>
+<body><div id="p"><img id="i" alt=""></div>
+<script>
+window.showArt = function (url) { var i = document.getElementById('i'); i.classList.remove('on'); i.onload = function () { requestAnimationFrame(function () { requestAnimationFrame(function () { i.classList.add('on'); }); }); }; i.src = url; };
+</script></body></html>

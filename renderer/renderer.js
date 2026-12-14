@@ -264,17 +264,17 @@ function emote(e) { if (e && e !== 'neutral' && e !== 'think') playFun(B[e] ? e 
 function say(text, emo) {
   wake(); emote(emo); if (!text) return;
   clearInterval(typeT); clearTimeout(hideT);
-  bubbleOn = true; bubble.classList.add('on'); bubble.textContent = ''; bubble.scrollTop = 0; talking = true;
+  bubbleOn = true; bubble.classList.add('on'); bubble.textContent = ''; bubble.scrollTop = 0; talking = true; Voice.speak(text);
   let i = 0; const chars = [...text];
   typeT = setInterval(() => {
-    bubble.textContent += chars[i++]; if (i % 2 === 0) blip(); bubble.scrollTop = bubble.scrollHeight; placeBubble(); scheduleShape();
+    bubble.textContent += chars[i++]; if (i % 2 === 0 && !Voice.playChar(chars[i - 1], cfg.blip)) blip(); bubble.scrollTop = bubble.scrollHeight; placeBubble(); scheduleShape();
     if (i >= chars.length) { clearInterval(typeT); talking = false; scheduleHide(text); }
   }, 26);
   placeBubble(); scheduleShape();
 }
 function scheduleHide(text) { clearTimeout(hideT); if (inputOpen) return; hideT = setTimeout(hideBubble, Math.max(4500, text.length * 60)); }
 function hideBubble() {
-  clearInterval(typeT); clearTimeout(hideT); talking = false;
+  clearInterval(typeT); clearTimeout(hideT); talking = false; Voice.stop();
   if (!bubbleOn) return; bubbleOn = false; bubble.classList.remove('on'); scheduleShape();
 }
 bubble.addEventListener('click', hideBubble);
@@ -375,6 +375,7 @@ setInterval(async () => {
 }, 10000);
 
 miku.on('cfg-changed', async () => { cfg = await miku.invoke('cfg:get'); clampMascot(); place(); if (ringOpen) buildRing(); });
+Voice.load(); miku.on('voice-changed', () => Voice.load());
 miku.on('model-changed', async () => { await loadPack(); say(await miku.invoke('line', 'modelChanged'), 'happy'); });
 miku.on('sleep', () => { sleeping = !sleeping; if (!sleeping) wake(); });
 const p0 = cfg.pos;

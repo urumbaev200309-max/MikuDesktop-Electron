@@ -33,7 +33,7 @@ const PS_SCRIPT = [
   '  $stack=New-Object System.Collections.Stack',
   '  $stack.Push(@($root,0))',
   '  $sw=[Diagnostics.Stopwatch]::StartNew()',
-  '  while($stack.Count -gt 0 -and $res.Count -lt 160 -and $sw.ElapsedMilliseconds -lt 3500){',
+  '  while($stack.Count -gt 0 -and $res.Count -lt 260 -and $sw.ElapsedMilliseconds -lt 4500){',
   '    $it=$stack.Pop(); $el=$it[0]; $d=$it[1]',
   '    try{',
   '      $c=$el.Current; $r=$c.BoundingRectangle',
@@ -59,6 +59,7 @@ const PS_SCRIPT = [
   '      "down"{$f=@{left=2;right=8;middle=32}[$p[1]]; [MikuW]::mouse_event($f,0,0,0,0)}',
   '      "up"{$f=@{left=4;right=16;middle=64}[$p[1]]; [MikuW]::mouse_event($f,0,0,0,0)}',
   '      "wheel"{[MikuW]::mouse_event(2048,0,0,[int]$p[1],0)}',
+  '      "poly"{$d=[int]$p[2]; $pts=$p[1].Split(";"); $a=$pts[0].Split(","); [void][MikuW]::SetCursorPos([int]$a[0],[int]$a[1]); Start-Sleep -Milliseconds 25; [MikuW]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 25; for($i=1;$i -lt $pts.Count;$i++){ $b=$pts[$i].Split(","); [void][MikuW]::SetCursorPos([int]$b[0],[int]$b[1]); if($d -gt 0){Start-Sleep -Milliseconds $d} }; Start-Sleep -Milliseconds 20; [MikuW]::mouse_event(4,0,0,0,0)}',
   '      "keys"{[System.Windows.Forms.SendKeys]::SendWait($p[1])}',
   '      "title"{$sb=New-Object System.Text.StringBuilder 256; [void][MikuW]::GetWindowText([MikuW]::GetForegroundWindow(),$sb,256); $out=$sb.ToString()}',
   '      "uia"{$out=Get-Uia}',
@@ -127,13 +128,13 @@ class Control {
   _ps(cmd, ...args) {
     this._ensurePs();
     return new Promise(resolve => {
-      const t = setTimeout(() => resolve('err timeout'), 9000);
+      const t = setTimeout(() => resolve('err timeout'), cmd === 'poly' ? 90000 : 9000);
       this.queue.push({ resolve: v => { clearTimeout(t); resolve(v); } });
       this.ps.stdin.write([cmd, ...args].join('\t') + '\n');
     });
   }
-  _run(file, args) {
-    return new Promise(resolve => execFile(file, args, { timeout: 8000 }, (e, out) => resolve(e ? 'err ' + e.message : String(out).trim())));
+  _run(file, args, timeout = 8000) {
+    return new Promise(resolve => execFile(file, args, { timeout }, (e, out) => resolve(e ? 'err ' + e.message : String(out).trim())));
   }
 
   // ---------- примитивы ----------
@@ -185,16 +186,49 @@ class Control {
     const act = MAC_CODES[k] !== undefined ? `key code ${MAC_CODES[k]}` : `keystroke "${k.replace(/"/g, '')}"`;
     return this._run('osascript', ['-e', `tell application "System Events" to ${act}${using}`]);
   }
-  /** Печать любого текста (в т.ч. русского) через буфер обмена: надёжнее, чем эмуляция клавиш. */
+  /** Печать любого текста (в т.ч. русского) через буфер обмена. Буфер возвращаем не сразу: медленные приложения (Telegram, браузеры) вставляют с задержкой. */
   async typeText(text) {
-    if (!this.clipboard) return 'err no clipboard';
-    const old = this.clipboard.read();
-    this.clipboard.write(String(text));
-    await sleep(80);
+    if (!this.clipboard) return this.typeKeys(text);
+    text = String(text); const old = this.clipboard.read();
+    this.clipboard.write(text);
+    await sleep(120);
     await this.key(this.platform === 'darwin' ? 'cmd+v' : 'ctrl+v');
-    await sleep(220);
+    await sleep(Math.min(1800, 450 + text.length * 4));
     this.clipboard.write(old);
     return 'ok';
+  }
+  /** Побуквенный набор (если приложение не принимает вставку). */
+  async typeKeys(text) {
+    text = String(text);
+    if (this.platform === 'win32') {
+      for (const part of text.split(/(\r?\n)/)) {
+        if (/^\r?\n$/.test(part)) { await this._ps('keys', '{ENTER}'); continue; }
+        for (let i = 0; i < part.length; i += 20) await this._ps('keys', part.slice(i, i + 20).replace(/[+^%~(){}\[\]]/g, m => '{' + m + '}').replace(/\t/g, ' '));
+      }
+      return 'ok';
+    }
+    if (this.platform === 'linux') return this._run('xdotool', ['type', '--delay', '14', '--clearmodifiers', '--', text], 60000);
+    return this._run('osascript', ['-e', `tell application "System Events" to keystroke "${text.replace(/[\\"]/g, '\\$&')}"`], 60000);
+  }
+  /** Нажать несколько сочетаний подряд: "ctrl+a ctrl+c". */
+  async keys(seq) { let r = 'ok'; for (const k of String(seq).split(/\s+/).filter(Boolean)) { r = await this.key(k); await sleep(90); } return r; }
+  /** Мазок: зажать кнопку, провести по точкам [[x,y],…], отпустить. */
+  async polyline(pts, delay = 3) {
+    pts = pts.map(p => [Math.round(p[0]), Math.round(p[1])]);
+    if (pts.length < 2) { if (pts[0]) await this.click(pts[0][0], pts[0][1]); return 'ok'; }
+    const dense = [pts[0]];                                           // длинные отрезки дробим, чтобы приложение видело непрерывную линию
+    for (let i = 1; i < pts.length; i++) { const a = pts[i - 1], b = pts[i], n = Math.min(40, Math.floor(Math.hypot(b[0] - a[0], b[1] - a[1]) / 14)); for (let k = 1; k <= n; k++) dense.push([a[0] + (b[0] - a[0]) * k / (n + 1), a[1] + (b[1] - a[1]) * k / (n + 1)].map(Math.round)); dense.push(b); }
+    if (this.platform === 'win32') return this._ps('poly', dense.map(p => p.join(',')).join(';'), delay);
+    if (this.platform === 'linux') {
+      for (let i = 0; i < dense.length; i += 150) {
+        const ch = dense.slice(i, i + 150), a = [];
+        if (i === 0) a.push('mousemove', ch[0][0], ch[0][1], 'mousedown', '1');
+        for (const p of ch) a.push('mousemove', p[0], p[1]);
+        if (i + 150 >= dense.length) a.push('mouseup', '1');
+        await this._run('xdotool', a.map(String), 30000);
+      } return 'ok';
+    }
+    return this._run('cliclick', [`dd:${dense[0][0]},${dense[0][1]}`, ...dense.slice(1).map(p => `m:${p[0]},${p[1]}`), `du:${dense[dense.length - 1][0]},${dense[dense.length - 1][1]}`], 60000);
   }
   async activeTitle() {
     if (this.platform === 'win32') return this._ps('title');

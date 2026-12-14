@@ -4,6 +4,7 @@ const I = (d) => `<svg viewBox="0 0 24 24">${d}</svg>`;
 const TABS = [
   ['ai', 'Нейросеть', I('<path d="M12 2a5 5 0 0 0-5 5v1H6a3 3 0 0 0-3 3v2a3 3 0 0 0 3 3h1v1a5 5 0 0 0 10 0v-1h1a3 3 0 0 0 3-3v-2a3 3 0 0 0-3-3h-1V7a5 5 0 0 0-5-5z"/><circle cx="9.5" cy="11.5" r="1"/><circle cx="14.5" cy="11.5" r="1"/>')],
   ['look', 'Мику', I('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>')],
+  ['voice', 'Голос', I('<path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>')],
   ['perms', 'Права', I('<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>')],
   ['agent', 'Агент и модули', I('<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>')],
   ['mem', 'Память', I('<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>')],
@@ -43,6 +44,69 @@ async function accent() {
 async function relBar() { const r = await miku.invoke('rel:get'); $('#trust span').style.width = r.trust + '%'; $('#trust span').style.background = r.color; $('#tl').textContent = `Отношение: ${r.name} (${r.trust}%)`; }
 
 const P = {};
+let MS = [];
+function drawThumb(host, th) {
+  host.innerHTML = ''; if (!th) return;
+  if (th.png) { const im = new Image(); im.src = 'data:image/png;base64,' + th.png; host.appendChild(im); return; }
+  const rows = th.rows || [], w = (rows[0] || '').length, h = rows.length; if (!w || !h) return;
+  const c = document.createElement('canvas'), k = Math.max(1, Math.floor(96 / Math.max(w, h))); c.width = w * k; c.height = h * k; const g = c.getContext('2d');
+  rows.forEach((row, y) => [...row].forEach((ch, x) => { const col = th.palette && th.palette[ch]; if (!col || ch === '.' || ch === ' ') return; g.fillStyle = col; g.fillRect(x * k, y * k, k, k); }));
+  host.appendChild(c);
+}
+P.voice = async () => {
+  const v = (await miku.invoke('voice:get')) || { mode: 'builtin' }, m = v.mode || 'builtin', sy = v.system || {};
+  const voices = await new Promise((res) => { const f = () => speechSynthesis.getVoices(); const a = f(); if (a.length) return res(a); speechSynthesis.onvoiceschanged = () => res(f()); setTimeout(() => res(f()), 900); });
+  const ru = voices.filter((x) => /^ru/i.test(x.lang)), rest = voices.filter((x) => !/^ru/i.test(x.lang));
+  const opt = (x) => `<option value="${esc(x.name)}" ${sy.voice === x.name ? 'selected' : ''}>${esc(x.name)} (${esc(x.lang)})</option>`;
+  const sl = (id, label, min, max, step, val) => `<div class="row"><label>${label}: <b id="${id}v">${val}</b><input type="range" min="${min}" max="${max}" step="${step}" data-v="${id}" value="${val}"></label></div>`;
+  return `<h2>Голос</h2><p class="sub">Как Мику звучит. Файлы голоса (.json miku-voice) совместимы с телефонной версией.</p>
+  <div class="card"><h3>Режим</h3><div class="row"><label><select data-v="mode">
+    <option value="builtin" ${m === 'builtin' ? 'selected' : ''}>Вокалоид-писк по буквам (встроенный)</option>
+    <option value="samples" ${m === 'samples' ? 'selected' : ''}>Свой звук (по буквам)</option>
+    <option value="system" ${m === 'system' ? 'selected' : ''}>Системный голос — читает реплики вслух</option>
+    <option value="fish" ${m === 'fish' ? 'selected' : ''}>Fish Audio (клон голоса, нужен ключ)</option>
+    <option value="http" ${m === 'http' ? 'selected' : ''}>Свой TTS по API (из JSON)</option></select></label></div></div>
+  ${m === 'system' ? `<div class="card"><h3>Системный голос</h3>
+    <div class="row"><label>Голос<select data-v="svoice"><option value="">По умолчанию</option>${ru.map(opt).join('')}${rest.length ? '<option disabled>── другие языки ──</option>' + rest.map(opt).join('') : ''}</select></label></div>
+    <div class="row"><label>Язык<input type="text" data-v="slang" value="${esc(sy.language || 'ru-RU')}"></label></div>
+    ${sl('spitch', 'Высота', 0.3, 2, 0.05, sy.pitch || 1.3)}${sl('srate', 'Скорость', 0.3, 2.5, 0.05, sy.rate || 1.05)}
+    ${voices.length ? '' : '<small>В системе нет голосов. На Linux установи speech-dispatcher и espeak-ng / RHVoice.</small>'}</div>` : ''}
+  ${m === 'samples' ? `<div class="card"><h3>Свой звук</h3><div class="row"><button class="btn pri" id="vaud">Выбрать звук (wav/mp3/ogg)</button><small>${v.samples ? 'Загружено звуков: ' + Object.keys(v.samples).length : 'Короткий звук 0,1–0,5 с: его высота меняется по буквам.'}</small></div>
+    ${sl('bpitch', 'Базовая высота', 0.5, 2, 0.05, v.base_pitch || 1)}${sl('vari', 'Разброс', 0, 0.6, 0.02, v.variation == null ? 0.15 : v.variation)}</div>` : ''}
+  ${m === 'fish' ? `<div class="card"><h3>Fish Audio</h3>
+    <div class="row"><label>API-ключ<input type="password" data-v="fkey" value="${esc(v.api_key || '')}" placeholder="fish.audio → API"></label></div>
+    <div class="row"><label>ID голоса (reference_id)<input type="text" data-v="fid" value="${esc(v.voice_id || v.reference_id || '')}"></label></div>
+    <div class="row"><label>Модель<select data-v="fmodel">${['s1', 'speech-1.6', 'speech-1.5'].map((x) => `<option ${((v.fish_model || 's1') === x) ? 'selected' : ''}>${x}</option>`).join('')}</select></label></div></div>` : ''}
+  ${m === 'http' ? `<div class="card"><h3>Свой TTS</h3><small>${v.http ? 'Настроен: ' + esc(String(v.http.url).slice(0, 60)) : 'Нажми «Импорт» и выбери miku-voice .json с блоком http.'}</small></div>` : ''}
+  <div class="card"><h3>Действия</h3><div class="row"><button class="btn pri" id="vtest">▶ Проверить</button><button class="btn" id="vimp">📥 Импорт голоса (.json)</button><button class="btn" id="vexp">📤 Экспорт</button><button class="btn dng" id="vreset">↺ Сбросить</button></div>
+  <small>Звук печати реплик включается в разделе «Мику» (переключатель «Звук печати реплик»).</small></div>`;
+};
+P.voice.after = () => {
+  const save = async (patch, quiet) => { const r = await miku.invoke('voice:save', patch); if (r.error) toast(r.error); else if (!quiet) toast('Сохранено'); await Voice.load(); };
+  let cur = null; miku.invoke('voice:get').then((x) => { cur = x || { mode: 'builtin' }; });
+  const sysPatch = (k, val) => ({ system: { ...((cur && cur.system) || {}), [k]: val } });
+  const apply = async (el) => {
+    const k = el.dataset.v, val = el.type === 'range' ? +el.value : el.value; let p = null;
+    if (k === 'mode') { await save({ mode: val }); render(); return; }
+    if (k === 'svoice') p = sysPatch('voice', val); else if (k === 'slang') p = sysPatch('language', val); else if (k === 'spitch') p = sysPatch('pitch', val); else if (k === 'srate') p = sysPatch('rate', val);
+    else if (k === 'bpitch') p = { base_pitch: val }; else if (k === 'vari') p = { variation: val };
+    else if (k === 'fkey') p = { api_key: val.trim() }; else if (k === 'fid') p = { voice_id: val.trim() }; else if (k === 'fmodel') p = { fish_model: val };
+    if (p) { await save(p, el.type === 'range'); cur = { ...(cur || {}), ...p }; }
+  };
+  document.querySelectorAll('[data-v]').forEach((el) => {
+    if (el.type === 'range') el.addEventListener('input', () => { const l = $('#' + el.dataset.v + 'v'); if (l) l.textContent = el.value; clearTimeout(el._t); el._t = setTimeout(() => apply(el), 350); });
+    else el.addEventListener('change', () => apply(el));
+  });
+  const aud = $('#vaud'); if (aud) aud.onclick = async () => { const r = await miku.invoke('voice:importAudio'); if (r.error) toast(r.error); else if (r.ok) { toast('Звук загружен'); await Voice.load(); render(); } };
+  $('#vtest').onclick = async () => {
+    await Voice.load(); const txt = 'Привет! Я Мику, давай дружить!'; Voice.stop();
+    if (['system', 'http', 'fish'].includes(Voice.mode())) { Voice.speak(txt); return; }
+    [...txt].forEach((ch, i) => setTimeout(() => Voice.playChar(ch, true), i * 55));
+  };
+  $('#vimp').onclick = async () => { const r = await miku.invoke('voice:import'); if (r.error) toast(r.error); else if (r.ok) { toast('Голос загружен: ' + r.name); await Voice.load(); render(); } };
+  $('#vexp').onclick = async () => { const r = await miku.invoke('voice:export'); if (r.ok) toast('Файл сохранён'); else if (r.error) toast(r.error); };
+  $('#vreset').onclick = async () => { await miku.invoke('voice:reset'); await Voice.load(); toast('Голос сброшен'); render(); };
+};
 P.ai = () => {
   const cur = cfg.providers.find((p) => p.id === cfg.provider) || cfg.providers[0], local = cur.local;
   return `<h2>Нейросеть</h2><p class="sub">Любой провайдер и любой ключ — ключ хранится отдельно для каждого.</p>
@@ -63,16 +127,33 @@ P.ai.after = () => {
     st.className = 'st ' + (r.ok ? 'ok' : 'bad'); st.textContent = r.ok ? `работает · ${r.ms} мс · ${r.vision ? 'видит экран' : 'без зрения'}` : 'ошибка: ' + r.error;
   };
 };
-P.look = () => `<h2>Мику</h2><p class="sub">Облик, поведение и горячие клавиши.</p>
-  <div class="card"><h3>Облик</h3><div class="row"><button class="btn" data-m="miku">Мику (стандарт)</button><button class="btn" data-m="teto">Касане Тето</button><button class="btn" data-m="sample">Пример модели</button><button class="btn pri" id="load">Загрузить свою (.json)</button></div>
-  <small>Имя и цвета интерфейса подстраиваются под модель.</small>
-  <div class="row"><label>Размер: <b id="szv">${cfg.size}</b> px<input type="range" min="100" max="220" step="5" data-k="size" value="${cfg.size}"></label></div></div>
+P.look = async () => { MS = await miku.invoke('models:list'); return `<h2>Мику</h2><p class="sub">Облик, поведение и горячие клавиши.</p>
+  <div class="card"><h3>Модели</h3><p class="sub" style="margin:0 0 10px">Выбери облик, добавь свой (.json miku-model, PNG, JPG, WEBP) или перетащи файл сюда.</p>
+  <div class="gal" id="gal">${(MS || []).map((m, i) => `<div class="mdl ${m.active ? 'on' : ''}" data-id="${esc(m.id)}"><div class="mth" data-i="${i}"></div><b>${esc(m.name)}</b><div class="mb"><button class="btn" data-use>${m.active ? '✓ Выбрана' : 'Выбрать'}</button>${m.builtin ? '' : '<button class="btn" data-ren title="Переименовать">✎</button><button class="btn dng" data-del title="Удалить">✕</button>'}</div></div>`).join('')}</div>
+  <div class="row"><button class="btn pri" id="madd">＋ Добавить модель</button><button class="btn" id="murl">🔗 По ссылке</button><button class="btn" id="mtpl">💾 Шаблон модели</button></div>
+  <div class="row" id="murlrow" style="display:none"><input type="text" id="murlin" placeholder="https://…/модель.json или картинка"><button class="btn pri" id="murlgo">Загрузить</button></div>
+  <small>Имя и цвета интерфейса подстраиваются под модель.</small></div>
+  <div class="card"><h3>Размер</h3><div class="row"><label>Размер: <b id="szv">${cfg.size}</b> px<input type="range" min="100" max="220" step="5" data-k="size" value="${cfg.size}"></label></div></div>
   <div class="card"><h3>Поведение</h3>${sw('summonToCursor', 'Появляться у курсора', 'при вызове горячей клавишей')}${sw('alwaysOnTop', 'Поверх всех окон')}${sw('autostart', 'Запускать вместе с системой')}${sw('blip', 'Звук печати реплик')}${sw('idleChat', 'Говорить самой', 'раз в несколько минут')}${sw('monitor', 'Следить за ПК', 'предупреждать про память, диск и батарею')}
   <div class="row"><label>Горячая клавиша вызова<input type="text" id="hk" data-k="hotkey" value="${esc(cfg.hotkey)}" readonly><small>нажми поле и сочетание</small></label></div></div>
-  <div class="card"><h3>Характер</h3><textarea data-k="personality">${esc(cfg.personality)}</textarea></div>`;
+  <div class="card"><h3>Характер</h3><textarea data-k="personality">${esc(cfg.personality)}</textarea></div>`; };
 P.look.after = () => {
-  document.querySelectorAll('[data-m]').forEach((b) => b.onclick = async () => { if (b.dataset.m === 'miku') await miku.invoke('model:reset'); else await miku.invoke('model:preset', b.dataset.m); toast('Облик изменён'); });
-  $('#load').onclick = async () => { const r = await miku.invoke('model:load'); if (r.error) toast(r.error); else if (r.ok) toast('Загружено: ' + r.name); };
+  MS.forEach((m, i) => { const h = document.querySelector(`.mth[data-i="${i}"]`); if (h) drawThumb(h, m.thumb); });
+  const msg = (r, ok) => { if (r && r.error) toast(r.error); else if (r && r.ok) toast(ok || 'Готово'); };
+  document.querySelectorAll('.mdl').forEach((c) => {
+    const id = c.dataset.id;
+    c.querySelector('[data-use]').onclick = async () => msg(await miku.invoke('models:use', id), 'Облик изменён');
+    const d = c.querySelector('[data-del]'); if (d) d.onclick = async () => { if (d.dataset.sure) { msg(await miku.invoke('models:remove', id), 'Удалено'); render(); } else { d.dataset.sure = 1; d.textContent = 'Точно?'; setTimeout(() => { d.dataset.sure = ''; d.textContent = '✕'; }, 2500); } };
+    const r = c.querySelector('[data-ren]'); if (r) r.onclick = () => { const b = c.querySelector('b'), inp = document.createElement('input'); inp.type = 'text'; inp.value = b.textContent; inp.maxLength = 30; b.replaceWith(inp); inp.focus(); inp.select(); const ok = async () => { msg(await miku.invoke('models:rename', id, inp.value), 'Переименовано'); render(); }; inp.onkeydown = (e) => { if (e.key === 'Enter') ok(); if (e.key === 'Escape') render(); }; inp.onblur = ok; };
+  });
+  $('#madd').onclick = async () => { const r = await miku.invoke('models:add'); if (!r.cancelled) { msg(r, 'Добавлено и выбрано'); render(); } };
+  $('#mtpl').onclick = async () => { const r = await miku.invoke('models:export', 'miku'); if (!r.cancelled) msg(r, 'Шаблон сохранён'); };
+  $('#murl').onclick = () => { const w = $('#murlrow'); w.style.display = w.style.display === 'none' ? 'flex' : 'none'; };
+  $('#murlgo').onclick = async () => { const r = await miku.invoke('models:addUrl', $('#murlin').value.trim()); msg(r, 'Добавлено и выбрано'); if (r.ok) render(); };
+  const gal = $('#gal');
+  document.querySelector('.panel').ondragover = (e) => { e.preventDefault(); gal.classList.add('drop'); };
+  document.querySelector('.panel').ondragleave = () => gal.classList.remove('drop');
+  document.querySelector('.panel').ondrop = async (e) => { e.preventDefault(); gal.classList.remove('drop'); const ps = [...e.dataTransfer.files].map((f) => miku.pathFor(f)).filter(Boolean); if (!ps.length) return; const r = await miku.invoke('models:addPath', ps); msg(r, 'Добавлено и выбрано'); if (r.ok) render(); };
   const sz = document.querySelector('[data-k=size]'); sz.oninput = () => { $('#szv').textContent = sz.value; };
   const hk = $('#hk'); hk.onfocus = () => miku.invoke('hotkey:pause', true); hk.onblur = () => miku.invoke('hotkey:pause', false);
   hk.onkeydown = (e) => {

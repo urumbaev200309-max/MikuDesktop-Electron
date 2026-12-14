@@ -11,7 +11,7 @@ const META = {
   fs_open: ['apps', 'открыть файл'], fs_reveal: ['apps', 'показать в папке'], win_list: ['apps', 'список окон'], win_focus: ['apps', 'переключить окно'],
   clip_read: ['system', 'чтение буфера обмена'], clip_write: ['system', 'запись в буфер обмена'], notify: ['system', 'уведомление'], volume: ['system', 'громкость'],
   sys_info: ['system', 'сведения о системе'], proc_list: ['system', 'список процессов'], proc_kill: ['system', 'завершение процесса', true],
-  remind: ['system', 'напоминание'], lock: ['power', 'блокировка экрана'], web_get: ['network', 'чтение страницы'], web_search: ['network', 'поиск в интернете']
+  remind: ['system', 'напоминание'], art: ['files_write', 'рисунок (SVG)'], screen_info: ['system', 'сведения об экранах'], lock: ['power', 'блокировка экрана'], web_get: ['network', 'чтение страницы'], web_search: ['network', 'поиск в интернете']
 };
 const EXEC_EXT = /\.(exe|bat|cmd|msi|ps1|vbs|js|jar|sh|app|lnk|scr|com|appimage|desktop|deb|rpm)$/i;
 const PROTECTED_PROC = /^(system|svchost|csrss|winlogon|wininit|services|lsass|explorer|dwm|init|systemd|xorg|xwayland|cinnamon|gnome-shell|plasmashell|kwin.*|login|sshd|electron|miku)(\.exe)?$/i;
@@ -109,6 +109,13 @@ class Tools {
         const r = process.platform === 'win32' ? await run('rundll32.exe', ['user32.dll,LockWorkStation']) : process.platform === 'darwin' ? await run('pmset', ['displaysleepnow']) : await run('loginctl', ['lock-session']);
         return { ok: r.ok, out: r.ok ? 'экран заблокирован' : clip(r.out, 100) };
       }
+      case 'art': {
+        const svg = String(s.content || ''); if (!/<svg[\s>]/i.test(svg)) return { ok: false, out: 'в content нужна полная SVG-разметка (<svg viewBox=…>…</svg>)' };
+        if (svg.length > 400000) return { ok: false, out: 'SVG слишком большой' }; if (/<script|onload\s*=|<foreignObject/i.test(svg)) return { ok: false, out: 'скрипты и foreignObject в SVG запрещены' };
+        if (!this.d.art) return { ok: false, out: 'рисование не поддерживается' };
+        const r = await this.d.art(svg, text || s.target || 'рисунок'); return { ok: true, out: `готово, сохранено: ${r.png}` };
+      }
+      case 'screen_info': return { ok: true, out: this.d.screenInfo ? await this.d.screenInfo() : 'нет данных' };
       case 'web_get': return this._webGet(text);
       case 'web_search': return this._webSearch(text);
     }

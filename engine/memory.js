@@ -7,10 +7,10 @@ const DEFAULTS = {
   personality: 'Ты — дружелюбная, живая и остроумная пиксельная Хацунэ Мику, помощница на компьютере. Отвечай коротко, тепло и по-русски.',
   hotkey: 'CommandOrControl+Alt+M', summonToCursor: true, alwaysOnTop: true, autostart: false, blip: true, size: 150,
   idleChat: true, monitor: true, notes: '', pos: null,
-  safeMode: true, askFirst: true, planFirst: true, learning: true, learnAI: true, maxSteps: 25,
+  safeMode: true, askFirst: false, planFirst: false, learning: true, learnAI: true, maxSteps: 25,
   perms: { screen: 'allow', control: 'ask', files_read: 'ask', files_write: 'ask', apps: 'ask', system: 'ask', network: 'ask' },
   fsRoots: '', blockedWords: 'парол, password, банк, bank, keepass, bitwarden, 1password, кошел, wallet, сбер, tinkoff, тинькофф, paypal, оплат, login, вход в',
-  modules: { on: [], custom: [] }
+  modules: { on: ['messenger', 'artist'], custom: [] }, modelId: 'miku', ver: 4
 };
 
 function tokens(s) {
@@ -25,11 +25,15 @@ function overlap(a, b) {
 class Store {
   constructor(dir) {
     this.dir = dir; this.file = path.join(dir, 'miku.json');
-    this.d = { settings: { ...DEFAULTS, perms: { ...DEFAULTS.perms }, keys: {}, modules: { on: [], custom: [] } }, history: [], facts: [], lessons: [], uiMemory: {}, audit: [] };
+    this.d = { settings: { ...DEFAULTS, perms: { ...DEFAULTS.perms }, keys: {}, modules: { on: ['messenger', 'artist'], custom: [] } }, history: [], facts: [], lessons: [], uiMemory: {}, audit: [] };
     this.lastShown = [];
     try {
       const raw = JSON.parse(fs.readFileSync(this.file, 'utf8'));
       this.d = { ...this.d, ...raw, settings: { ...DEFAULTS, ...(raw.settings || {}), perms: { ...DEFAULTS.perms, ...((raw.settings || {}).perms || {}) }, keys: { ...((raw.settings || {}).keys || {}) }, modules: { ...DEFAULTS.modules, ...((raw.settings || {}).modules || {}) } } };
+      if ((this.d.settings.ver || 0) < 4) {   // миграция: мягче по умолчанию, чтобы Мику реально действовала; новые модули включаются сами
+        const st = this.d.settings; st.askFirst = false; st.planFirst = false; st.ver = 4;
+        st.modules = { ...(st.modules || {}), on: [...new Set([...(st.modules && st.modules.on || []), 'messenger', 'artist'])], custom: (st.modules && st.modules.custom) || [] };
+      }
     } catch (_) {}
   }
   save() {

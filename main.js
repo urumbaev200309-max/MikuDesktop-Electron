@@ -11,6 +11,7 @@ const { Permissions, CATS } = require('./engine/perms');
 const { Tools } = require('./engine/tools');
 const { PROVIDERS, resolve } = require('./engine/providers');
 const mods = require('./engine/modules');
+const library = require('./engine/library');
 const rel = require('./engine/relation');
 const lines = require('./engine/lines');
 const monitor = require('./engine/monitor');
@@ -138,7 +139,7 @@ async function capture(o = {}) {
   if (wasVisible) win.hide();
   await sleep(o.quick ? 90 : 170);
   try {
-    const k = Math.min(1, (o.view ? 2560 : 1280) / sp.w), tw = Math.round(sp.w * k), th = Math.round(sp.h * k);
+    const k = Math.min(1, (o.view ? 2560 : 1600) / sp.w), tw = Math.round(sp.w * k), th = Math.round(sp.h * k);
     const srcs = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: tw, height: th } });
     const src = srcs.find(s => String(s.display_id) === String(sp.d.id)) || srcs[0];
     if (!src) throw new Error('нет источника экрана');
@@ -151,7 +152,7 @@ async function capture(o = {}) {
       img = img.crop({ x: Math.round(v.x0 * sz.width / 1000), y: Math.round(v.y0 * sz.height / 1000), width: Math.max(8, Math.round(v.w * sz.width / 1000)), height: Math.max(8, Math.round(v.h * sz.height / 1000)) });
       const cs = img.getSize(); if (cs.width < 900) img = img.resize({ width: 960 });
     }
-    const jpeg = img.toJPEG(74);
+    const jpeg = img.toJPEG(o.view ? 82 : 78);
     const [title, ui] = o.view ? ['', []] : await Promise.all([control.activeTitle().catch(() => ''), control.uiElements().catch(() => [])]);
     const els = ui.map(e => ({ name: e.name, type: e.type, cx: (e.x + e.w / 2 - sp.ox) * 1000 / sp.w, cy: (e.y + e.h / 2 - sp.oy) * 1000 / sp.h, w: e.w * 1000 / sp.w, h: e.h * 1000 / sp.h }));
     return { ...base, b64: await annotate(jpeg, o.marks || []), title: String(title).slice(0, 80), ui: els };
@@ -191,16 +192,50 @@ async function askDialog({ label, desc }) {
   return ['once', 'always', 'deny'][r.response];
 }
 
+
+// ───────────── рисунок (SVG → окно + PNG), экраны, картинки ─────────────
+let artWin = null;
+async function showArt(svg, title) {
+  const name = (String(title || 'рисунок').replace(/[^\wа-яё -]+/gi, '').trim().slice(0, 40) || 'рисунок');
+  const dir = path.join(app.getPath('pictures'), 'Miku'); fs.mkdirSync(dir, { recursive: true });
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, ''), base = path.join(dir, `${name} ${stamp}`);
+  const m = svg.match(/viewBox\s*=\s*"[\d.\-]+[ ,]+[\d.\-]+[ ,]+([\d.]+)[ ,]+([\d.]+)"/i), vw = m ? +m[1] : 1000, vh = m ? +m[2] : 1000, k = 960 / Math.max(vw, vh);
+  const W = Math.max(320, Math.round(vw * k)), H = Math.max(320, Math.round(vh * k));
+  if (!artWin || artWin.isDestroyed()) {
+    artWin = new BrowserWindow({ width: W, height: H, useContentSize: true, title: 'Рисунок Мику', backgroundColor: '#ffffff', autoHideMenuBar: true, webPreferences: { contextIsolation: true, sandbox: true } });
+    await artWin.loadFile(path.join(__dirname, 'renderer', 'art.html'));
+  } else { artWin.setContentSize(W, H); artWin.show(); }
+  artWin.setTitle('Рисунок Мику — ' + name);
+  const url = 'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64');
+  await artWin.webContents.executeJavaScript(`window.showArt(${JSON.stringify(url)})`);
+  await sleep(3000);
+  fs.writeFileSync(base + '.svg', svg);
+  const png = (await artWin.webContents.capturePage()).toPNG(); fs.writeFileSync(base + '.png', png);
+  return { png: base + '.png', svg: base + '.svg' };
+}
+function screenInfo() {
+  const ds = screen.getAllDisplays(), pt = screen.getCursorScreenPoint();
+  return ds.map((d, i) => `экран ${i + 1}${d.id === screen.getPrimaryDisplay().id ? ' (основной)' : ''}: ${d.size.width}x${d.size.height} в точке ${d.bounds.x},${d.bounds.y}, масштаб ${d.scaleFactor}`).join('; ') + `; курсор в ${pt.x},${pt.y}`;
+}
+function loadImage(file, maxW) {
+  let im = nativeImage.createFromPath(file); if (im.isEmpty()) throw new Error('не удалось открыть картинку');
+  const sz = im.getSize(); if (sz.width > maxW) im = im.resize({ width: maxW });
+  const { width: w, height: h } = im.getSize(), bgra = im.toBitmap(), data = new Uint8Array(w * h * 4);
+  for (let i = 0; i < w * h; i++) { const a = bgra[i * 4 + 3] / 255; data[i * 4] = bgra[i * 4 + 2] * a + 255 * (1 - a); data[i * 4 + 1] = bgra[i * 4 + 1] * a + 255 * (1 - a); data[i * 4 + 2] = bgra[i * 4] * a + 255 * (1 - a); data[i * 4 + 3] = 255; }
+  return { w, h, data };
+}
+
 // ───────────── агент ─────────────
 function buildAgent() {
   perms = new Permissions({ store, confirm: confirmDialog, ask: askDialog });
   tools = new Tools({
     perms, control, store, trash: p => shell.trashItem(p), openPath: p => shell.openPath(p), reveal: p => shell.showItemInFolder(p),
     notify: (t, b) => { try { new Notification({ title: t, body: b }).show(); } catch (_) {} },
-    clipboard: { read: () => clipboard.readText(), write: t => clipboard.writeText(t) }, say: (t, e) => toWin('say', t, e)
+    clipboard: { read: () => clipboard.readText(), write: t => clipboard.writeText(t) }, say: (t, e) => toWin('say', t, e),
+    art: showArt, screenInfo: async () => screenInfo() + '; активное окно: ' + await control.activeTitle().catch(() => '?')
   });
   agent = new Agent({
-    store, brain, control, capture, confirm: confirmDialog, perms, tools, openApp, runCommand, line,
+    store, brain, control, capture, confirm: confirmDialog, perms, tools, openApp, runCommand, line, loadImage,
     openUrl: async u => { if (!/^https?:\/\//i.test(u || '')) return false; await shell.openExternal(u); return true; },
     env: a => `${new Date().toLocaleString('ru-RU')}; ОС: ${process.platform}; активное окно: ${a || 'неизвестно'}`,
     say: (text, emo) => toWin('say', text, emo), status: (st, detail) => toWin('status', st, detail || '')
@@ -282,21 +317,6 @@ ipcMain.handle('mod:import', async () => {
 
 // ───────────── своя модель (miku-model JSON) ─────────────
 ipcMain.handle('model:get', () => { try { return fs.readFileSync(modelFile(), 'utf8'); } catch (_) { return null; } });
-ipcMain.handle('model:reset', () => { try { fs.unlinkSync(modelFile()); } catch (_) {} broadcast('model-changed'); return true; });
-ipcMain.handle('model:preset', (_e, id) => {
-  try { fs.copyFileSync(path.join(__dirname, id === 'teto' ? 'teto_model.json' : 'sample_model.json'), modelFile()); broadcast('model-changed'); return { ok: true }; } catch (e) { return { error: e.message }; }
-});
-ipcMain.handle('model:load', async () => {
-  const r = await dialog.showOpenDialog(settingsWin || win, { title: 'Модель Мику (.json)', filters: [{ name: 'miku-model', extensions: ['json'] }], properties: ['openFile'] });
-  if (r.canceled || !r.filePaths[0]) return { cancelled: true };
-  try {
-    const f = r.filePaths[0]; if (fs.statSync(f).size > 6 * 1048576) return { error: 'Файл больше 6 МБ.' };
-    const raw = fs.readFileSync(f, 'utf8'), j = JSON.parse(raw);
-    if (j.format !== 'miku-model') return { error: 'Это не miku-model (поле format).' };
-    if (!j.frames || !j.frames.idle) return { error: 'Нужен кадр idle.' };
-    fs.writeFileSync(modelFile(), raw); broadcast('model-changed'); return { ok: true, name: j.name || 'Модель' };
-  } catch (e) { return { error: 'Не удалось прочитать: ' + e.message }; }
-});
 
 app.on('second-instance', summon);
 app.whenReady().then(() => {
@@ -305,6 +325,7 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'media'));
   session.defaultSession.setPermissionCheckHandler((_wc, perm) => perm === 'media');
   buildAgent();
+  library.register({ ipcMain, dialog, nativeImage, userDir, broadcast, store, parent: () => settingsWin || win, appDir: __dirname, modelFile });
   setTimeout(() => {
     helperWin = new BrowserWindow({ show: false, width: 100, height: 100, webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true } });
     helperWin.loadFile(path.join(__dirname, 'renderer', 'helper.html'));

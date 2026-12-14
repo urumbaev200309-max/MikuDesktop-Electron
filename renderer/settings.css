@@ -45,3 +45,11 @@ table{width:100%;border-collapse:collapse;font-size:12px}td{padding:5px 8px;bord
 kbd{background:#0a2a30;border:1px solid var(--line);border-bottom-width:3px;border-radius:7px;padding:2px 8px;font-family:inherit}
 input[type=range]{accent-color:var(--a);padding:0}
 #toast{position:fixed;right:22px;bottom:22px;padding:11px 18px;border-radius:12px;background:#0d3a40;border:1px solid var(--a);transform:translateY(80px);opacity:0;transition:.3s;pointer-events:none}#toast.on{transform:none;opacity:1}
+
+.gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin-bottom:12px;border-radius:14px;transition:.2s}
+.gal.drop{outline:2px dashed var(--a);outline-offset:6px;background:color-mix(in srgb,var(--a) 8%,transparent)}
+.mdl{background:#071e23;border:1px solid var(--line);border-radius:14px;padding:10px;text-align:center;display:flex;flex-direction:column;gap:8px;align-items:center;transition:.2s}
+.mdl.on{border-color:var(--a);box-shadow:0 0 0 2px color-mix(in srgb,var(--a) 25%,transparent)}
+.mdl b{font-size:13px;word-break:break-word}.mdl input{width:100%;font-size:12px;padding:5px 7px}
+.mth{width:96px;height:96px;display:flex;align-items:center;justify-content:center}.mth img,.mth canvas{max-width:96px;max-height:96px;image-rendering:pixelated}
+.mb{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}.mb .btn{padding:5px 9px;font-size:12px}

@@ -38,14 +38,19 @@ const line = k => lines.pick(k, modelName());
 // Одно окно на весь рабочий стол. Прозрачные места пропускают клики насквозь (setShape), поэтому
 // размер окна никогда не меняется — меню, реплики и ввод не могут «подрезаться».
 function displayForPoint(p) { return screen.getDisplayNearestPoint(p || screen.getCursorScreenPoint()); }
+// Окно чуть меньше экрана (на 2px с каждой стороны): если оно закрывает монитор целиком, Windows считает его
+// полноэкранным и прячет/блокирует панель задач (в т.ч. автоскрываемую). Уровень 'floating' — ниже панели задач и диалогов.
+const INSET = 2;
+const fitArea = wa => ({ x: wa.x + INSET, y: wa.y + INSET, width: wa.width - 2 * INSET, height: wa.height - 2 * INSET });
+const OVERLAY_LEVEL = 'floating';
 function createMain() {
-  const wa = screen.getPrimaryDisplay().workArea;
+  const wa = fitArea(screen.getPrimaryDisplay().workArea);
   win = new BrowserWindow({
     x: wa.x, y: wa.y, width: wa.width, height: wa.height, transparent: true, frame: false, resizable: false, movable: false, hasShadow: false,
     skipTaskbar: true, show: false, backgroundColor: '#00000000', alwaysOnTop: !!store.settings.alwaysOnTop, fullscreenable: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false }
   });
-  win.setAlwaysOnTop(!!store.settings.alwaysOnTop, 'screen-saver');
+  win.setAlwaysOnTop(!!store.settings.alwaysOnTop, OVERLAY_LEVEL);
   try { win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (_) {}
   shape([{ x: 0, y: 0, width: 1, height: 1 }]);
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
@@ -58,13 +63,23 @@ function shape(rects) {
     if (shapeMode() === 'shape') win.setShape(rects.map(r => ({ x: Math.max(0, Math.round(r.x)), y: Math.max(0, Math.round(r.y)), width: Math.max(1, Math.round(r.width)), height: Math.max(1, Math.round(r.height)) })));
   } catch (_) {}
 }
+// Курсор опрашивается в главном процессе: окно с setShape не получает pointermove вне своей формы,
+// поэтому меню не могло ни «перевооружиться» после клика, ни закрыться при уходе курсора.
+let lastCur = '';
+function startCursorPoll() {
+  setInterval(() => {
+    if (!win || win.isDestroyed() || !win.isVisible()) return;
+    const p = screen.getCursorScreenPoint(), b = win.getBounds(), x = p.x - b.x, y = p.y - b.y, k = x + ',' + y;
+    if (k === lastCur) return; lastCur = k; toWin('cursor', { x, y });
+  }, 40);
+}
 ipcMain.on('shape:set', (_e, rects) => shape(Array.isArray(rects) && rects.length ? rects : [{ x: 0, y: 0, width: 1, height: 1 }]));
 ipcMain.on('win:ignore', (_e, v) => { try { win.setIgnoreMouseEvents(!!v, { forward: true }); } catch (_) {} });
 ipcMain.handle('win:focus', () => { try { win.focus(); win.webContents.focus(); } catch (_) {} });
 ipcMain.handle('win:hide', () => win && win.hide());
 
 function followDisplay(point) {
-  const d = displayForPoint(point), b = win.getBounds(), wa = d.workArea;
+  const d = displayForPoint(point), b = win.getBounds(), wa = fitArea(d.workArea);
   if (b.x !== wa.x || b.y !== wa.y || b.width !== wa.width || b.height !== wa.height) {
     win.setBounds({ x: wa.x, y: wa.y, width: wa.width, height: wa.height });
     toWin('display', { width: wa.width, height: wa.height });
@@ -161,14 +176,24 @@ async function capture(o = {}) {
 
 // ───────────── действия ОС ─────────────
 const safeName = s => /^[^&|<>^"%\r\n;`$]{1,80}$/.test(s);
+const SITES = [
+  [/^(youtube|ютуб|ютьюб|you tube)$/i, 'https://www.youtube.com'], [/^(claude|клод|клауд)$/i, 'https://claude.ai'],
+  [/^(deepseek|дипсик|дипсек)$/i, 'https://chat.deepseek.com'], [/^(chatgpt|чатгпт|чат гпт)$/i, 'https://chatgpt.com'],
+  [/^(gemini|джемини|гемини)$/i, 'https://gemini.google.com'], [/^(google|гугл)$/i, 'https://www.google.com'],
+  [/^(gmail|гмейл|джимейл)$/i, 'https://mail.google.com'], [/^(vk|вк|вконтакте)$/i, 'https://vk.com'],
+  [/^(github|гитхаб)$/i, 'https://github.com'], [/^(twitch|твич)$/i, 'https://www.twitch.tv'], [/^(tiktok|тикток)$/i, 'https://www.tiktok.com']
+];
 function openApp(name) {
   return new Promise(res => {
     if (!safeName(name || '')) return res(false);
+    const site = SITES.find(([r]) => r.test(name.trim()));
+    if (site) { shell.openExternal(site[1]).catch(() => {}); return res(true); }
+    // Windows: node экранирует кавычки как \\" и ломает `start ""` — запускаем через exec, и результат берём из кода выхода
+    if (process.platform === 'win32') return exec(`start "" "${name}"`, { windowsHide: true, timeout: 8000 }, e => res(!e));
     if (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(name)) { shell.openExternal(/^https?:/.test(name) ? name : 'https://' + name); return res(true); }
     let p;
     try {
-      p = process.platform === 'win32' ? spawn('cmd', ['/c', 'start', '""', name], { detached: true, stdio: 'ignore', windowsHide: true })
-        : process.platform === 'darwin' ? spawn('open', ['-a', name], { detached: true, stdio: 'ignore' })
+      p = process.platform === 'darwin' ? spawn('open', ['-a', name], { detached: true, stdio: 'ignore' })
         : spawn('sh', ['-c', `(gtk-launch "${name}" || "${name.toLowerCase().replace(/\s+/g, '-')}" || xdg-open "${name}") >/dev/null 2>&1`], { detached: true, stdio: 'ignore' });
     } catch (_) { return res(false); }
     p.on('error', () => res(false)); p.unref(); setTimeout(() => res(true), 400);
@@ -181,14 +206,15 @@ function runCommand(cmd) {
     exec(cmd, { timeout: 15000, maxBuffer: 1 << 20 }, (e, out, err) => { const t = String(out || err || '').trim().slice(0, 300); if (t) toWin('say', 'Вывод: ' + t, 'neutral'); res(!e); });
   });
 }
+const dlg = o => { const parent = win && !win.isDestroyed() && win.isVisible() ? win : null; return parent ? dialog.showMessageBox(parent, o) : dialog.showMessageBox(o); };
 async function confirmDialog(text) {
   toWin('say', 'Нужно подтверждение: ' + text.slice(0, 80), 'shy');
-  const r = await dialog.showMessageBox({ type: 'question', buttons: ['Разрешить', 'Отмена'], defaultId: 1, cancelId: 1, title: 'Мику просит разрешения', message: 'Выполнить действие?', detail: text, noLink: true });
+  const r = await dlg({ type: 'question', buttons: ['Разрешить', 'Отмена'], defaultId: 1, cancelId: 1, title: 'Мику просит разрешения', message: 'Выполнить действие?', detail: text, noLink: true });
   return r.response === 0;
 }
 async function askDialog({ label, desc }) {
   toWin('say', 'Можно мне: ' + label.toLowerCase() + '?', 'shy');
-  const r = await dialog.showMessageBox({ type: 'question', buttons: ['Разрешить на эту задачу', 'Всегда разрешать', 'Запретить'], defaultId: 0, cancelId: 2, title: 'Мику просит право', message: 'Право: ' + label, detail: desc, noLink: true });
+  const r = await dlg({ type: 'question', buttons: ['Разрешить на эту задачу', 'Всегда разрешать', 'Запретить'], defaultId: 0, cancelId: 2, title: 'Мику просит право', message: 'Право: ' + label, detail: desc, noLink: true });
   return ['once', 'always', 'deny'][r.response];
 }
 
@@ -291,7 +317,7 @@ ipcMain.handle('cfg:save', (_e, patch = {}) => {
   if ('size' in patch) patch.size = clamp(Math.round(+patch.size || 150), 100, 220);
   store.setSettings(patch);
   if ('hotkey' in patch) { res.hotkeyOk = regHotkeys(); if (!res.hotkeyOk) { store.setSettings({ hotkey: prev.hotkey }); regHotkeys(); } }
-  if ('alwaysOnTop' in patch && win) win.setAlwaysOnTop(!!store.settings.alwaysOnTop, 'screen-saver');
+  if ('alwaysOnTop' in patch && win) win.setAlwaysOnTop(!!store.settings.alwaysOnTop, OVERLAY_LEVEL);
   if ('autostart' in patch) applyAutostart();
   broadcast('cfg-changed'); return res;
 });
@@ -329,7 +355,7 @@ app.whenReady().then(() => {
   setTimeout(() => {
     helperWin = new BrowserWindow({ show: false, width: 100, height: 100, webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true } });
     helperWin.loadFile(path.join(__dirname, 'renderer', 'helper.html'));
-    createMain(); createTray(); regHotkeys(); applyAutostart();
+    createMain(); createTray(); regHotkeys(); applyAutostart(); startCursorPoll();
     setInterval(async () => {                                 // мониторинг ПК: предупреждает, если что-то не так
       if (!store.settings.monitor || agent.running || !win || !win.isVisible()) return;
       const w = await monitor.check(); if (w) toWin('say', w.text, w.emotion);

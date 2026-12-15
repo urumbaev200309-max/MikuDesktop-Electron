@@ -1,6 +1,6 @@
 {
   "name": "miku-desktop",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "description": "Мику — умная пиксельная помощница для Windows и Linux",
   "main": "main.js",
   "author": "Miku",

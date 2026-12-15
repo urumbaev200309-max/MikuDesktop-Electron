@@ -221,16 +221,24 @@ function closeRing(instant) {
   ringClosing = true; stage.classList.add('ring-closing');
   setTimeout(() => { ringClosing = false; stage.classList.remove('ring-closing'); back(); }, 230);
 }
-const dist = (e) => Math.hypot(e.clientX - cx, e.clientY - cy);
-document.addEventListener('pointermove', (e) => {
-  if (!armed && dist(e) > SIZE() / 2 + 40) armed = true;
+// Координаты курсора приходят и из DOM (pointermove), и из главного процесса (событие 'cursor', опрос 40 мс):
+// окно с формой не видит курсор вне своей формы, поэтому только DOM-событий не хватало.
+const hoverMode = () => (cfg.menuTrigger || 'hover') === 'hover';
+function cancelHover() { clearTimeout(hoverT); hoverT = null; }
+function armHover() { cancelHover(); hoverT = setTimeout(() => { hoverT = null; if (armed && !dragging && !inputOpen && !ringOpen) openRing(); }, 90); }
+function onCursor(x, y) {
+  const d = Math.hypot(x - cx, y - cy);
+  if (!armed && d > SIZE() / 2 + 24) armed = true;
   if (ringOpen) {
-    if (dist(e) > ROUT() + 30) { if (!leaveT) leaveT = setTimeout(() => closeRing(), 450); }
+    if (d > ROUT() + 30) { if (!leaveT) leaveT = setTimeout(() => closeRing(), 450); }
     else { clearTimeout(leaveT); leaveT = null; }
-  }
-});
-mascot.addEventListener('pointerenter', () => { wake(); if (!armed || dragging || inputOpen || ringOpen) return; hoverT = setTimeout(openRing, 90); });
-mascot.addEventListener('pointerleave', () => clearTimeout(hoverT));
+  } else if (hoverMode() && armed && !dragging && !inputOpen && d < SIZE() / 2 - 4) { if (hoverT == null) { wake(); armHover(); } }
+  else if (hoverT != null && d > SIZE() / 2) cancelHover();
+}
+document.addEventListener('pointermove', (e) => onCursor(e.clientX, e.clientY));
+miku.on('cursor', (p) => onCursor(p.x, p.y));
+mascot.addEventListener('pointerenter', () => { wake(); if (hoverMode() && armed && !dragging && !inputOpen && !ringOpen) armHover(); });
+mascot.addEventListener('pointerleave', cancelHover);
 
 // ───────────── перетаскивание / клик ─────────────
 let down = null;
@@ -238,13 +246,16 @@ mascot.addEventListener('pointerdown', (e) => { if (e.button !== 0) return; masc
 mascot.addEventListener('pointermove', (e) => {
   if (!down) return;
   const dx = e.clientX - down.sx, dy = e.clientY - down.sy;
-  if (!down.moved && Math.hypot(dx, dy) > 4) { down.moved = true; dragging = dragging2 = true; clearTimeout(hoverT); closeRing(true); hideBubble(); closeInput(true); stage.classList.add('dragging'); restore = null; }
+  if (!down.moved && Math.hypot(dx, dy) > 4) { down.moved = true; dragging = dragging2 = true; cancelHover(); closeRing(true); hideBubble(); closeInput(true); stage.classList.add('dragging'); restore = null; }
   if (down.moved) { cx = down.ox + dx; cy = down.oy + dy; clampMascot(); place(); }
 });
 mascot.addEventListener('pointerup', () => {
   const d = down; down = null; if (!d) return;
   if (d.moved) { dragging = dragging2 = false; stage.classList.remove('dragging'); armed = false; miku.invoke('cfg:save', { pos: { x: Math.round(cx), y: Math.round(cy) } }); place(); }
-  else { closeRing(true); armed = false; openInput('ask'); }
+  else if (hoverMode()) { closeRing(true); armed = false; if (inputOpen) { closeInput(); hideBubble(); } else openInput('ask'); }
+  else if (ringOpen) { closeRing(); armed = false; }                 // режим «по клику»: клик открывает/закрывает меню
+  else if (inputOpen) { closeInput(); hideBubble(); }
+  else openRing();
 });
 mascot.addEventListener('contextmenu', (e) => { e.preventDefault(); openRing(); });
 
@@ -285,13 +296,20 @@ miku.on('status', (st, detail) => {
 });
 
 // ───────────── ввод ─────────────
-let inputOpen = false, inputMode = 'ask';
+let inputOpen = false, inputMode = 'ask', inputOpenedAt = 0;
 async function openInput(m = 'ask', prefill = '') {
   inputMode = m; closeRing(true); wake();
-  inputOpen = true; bar.classList.add('on'); inp.placeholder = m === 'note' ? 'Что записать?' : 'Напиши команду или вопрос…'; inp.value = prefill;
+  inputOpen = true; inputOpenedAt = now(); bar.classList.add('on'); inp.placeholder = m === 'note' ? 'Что записать?' : 'Напиши команду или вопрос…'; inp.value = prefill;
   place(); await miku.invoke('win:focus'); window.focus(); setTimeout(() => inp.focus(), 30);
 }
-function closeInput() { if (!inputOpen) return; inputOpen = false; bar.classList.remove('on'); inp.blur(); place(); }
+function closeInput() { if (!inputOpen) return; inputOpen = false; bar.classList.remove('on'); inp.blur(); place(); if (bubbleOn) scheduleHide(bubble.textContent); }
+// Клики мимо окна проходят насквозь, поэтому «клик снаружи» не поймать — закрываем по потере фокуса и по простою
+addEventListener('blur', () => setTimeout(() => {
+  if (document.hasFocus()) return;
+  if (ringOpen) closeRing();
+  if (inputOpen && !inp.value.trim() && now() - inputOpenedAt > 1200) closeInput();
+}, 150));
+setInterval(() => { if (inputOpen && !inp.value.trim() && now() - inputOpenedAt > 30000) closeInput(); }, 2000);
 async function submit() {
   const t = inp.value.trim(); if (!t) return;
   if (inputMode === 'note') {

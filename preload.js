@@ -2,7 +2,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 const INV = ['cfg:get', 'cfg:save', 'ai:ask', 'ai:voice', 'ai:cancel', 'sys:scan', 'sys:clipboard', 'sys:timer', 'model:get', 'models:list', 'models:use', 'models:add', 'models:addPath', 'models:addUrl', 'models:remove', 'models:rename', 'models:export', 'voice:get', 'voice:save', 'voice:reset', 'voice:import', 'voice:importAudio', 'voice:export', 'voice:tts', 'mem:get', 'mem:clear', 'mem:removeFact',
   'mod:list', 'mod:toggle', 'mod:import', 'mod:remove', 'mod:aiprompt', 'provider:test', 'audit:get', 'line', 'rel:get', 'win:settings', 'win:hide', 'win:focus', 'app:quit', 'hotkey:pause', 'rel:reset'];
 const SEND = ['shape:set', 'win:ignore', 'annotate:result'];
-const ON = ['say', 'status', 'summon', 'cfg-changed', 'model-changed', 'voice-changed', 'annotate', 'display', 'sleep'];
+const ON = ['say', 'status', 'summon', 'cfg-changed', 'model-changed', 'voice-changed', 'annotate', 'display', 'sleep', 'cursor'];
 contextBridge.exposeInMainWorld('miku', {
   invoke: (ch, ...a) => (INV.includes(ch) ? ipcRenderer.invoke(ch, ...a) : Promise.reject(new Error('bad channel ' + ch))),
   send: (ch, ...a) => { if (SEND.includes(ch)) ipcRenderer.send(ch, ...a); },

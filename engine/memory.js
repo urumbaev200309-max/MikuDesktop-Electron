@@ -5,7 +5,7 @@ const path = require('path');
 const DEFAULTS = {
   provider: 'gemini', apiKey: '', keys: {}, url: '', model: '', vision: true,
   personality: 'Ты — дружелюбная, живая и остроумная пиксельная Хацунэ Мику, помощница на компьютере. Отвечай коротко, тепло и по-русски.',
-  hotkey: 'CommandOrControl+Alt+M', summonToCursor: true, alwaysOnTop: true, autostart: false, blip: true, size: 150,
+  hotkey: 'CommandOrControl+Alt+M', summonToCursor: true, menuTrigger: 'hover', alwaysOnTop: true, autostart: false, blip: true, size: 150,
   idleChat: true, monitor: true, notes: '', pos: null,
   safeMode: true, askFirst: false, planFirst: false, learning: true, learnAI: true, maxSteps: 25,
   perms: { screen: 'allow', control: 'ask', files_read: 'ask', files_write: 'ask', apps: 'ask', system: 'ask', network: 'ask' },

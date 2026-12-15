@@ -31,7 +31,7 @@ function register(c) {
   const voiceFile = () => path.join(userDir(), 'voice.json');
   const BUILTIN = [{ id: 'miku', name: 'Мику (стандарт)' }, { id: 'teto', name: 'Касане Тето', file: 'teto_model.json' }, { id: 'sample', name: 'Пример модели', file: 'sample_model.json' }];
   const activeId = () => store.settings.modelId || 'miku';
-  const fileOf = id => { const b = BUILTIN.find(x => x.id === id); return b ? (b.file ? path.join(appDir, b.file) : null) : path.join(modelsDir(), slug(id) + '.json'); };
+  const fileOf = id => { const b = BUILTIN.find(x => x.id === id); return b ? (b.file ? path.join(appDir, b.file) : null) : path.join(modelsDir(), path.basename(String(id)).replace(/\.json$/i, '') + '.json'); };
 
   function fromImage(buf, name) {
     let im = nativeImage.createFromBuffer(buf); if (im.isEmpty()) throw new Error('Не удалось открыть картинку (нужен PNG/JPG/WEBP).');
@@ -95,7 +95,10 @@ function register(c) {
   }));
   ipcMain.handle('models:remove', wrap(id => {
     if (BUILTIN.some(b => b.id === id)) return { error: 'Встроенную модель удалить нельзя.' };
-    if (activeId() === id) use('miku'); try { fs.unlinkSync(fileOf(id)); } catch (_) {} broadcast('model-changed'); return { ok: true };
+    const f = fileOf(id); if (!f || !fs.existsSync(f)) return { error: 'Файл модели не найден — обнови список.' };
+    if (activeId() === id) use('miku');
+    try { fs.unlinkSync(f); } catch (e) { return { error: 'Не удалось удалить файл: ' + e.message }; }
+    broadcast('model-changed'); return { ok: true };
   }));
   ipcMain.handle('models:rename', wrap((id, name) => {
     if (BUILTIN.some(b => b.id === id)) return { error: 'Встроенную модель переименовать нельзя.' };

@@ -142,7 +142,7 @@ function sendShape() {
   if (cfg.shapeMode !== 'shape') return;
   const m = SIZE() / 2 + 8, rs = [{ x: cx - m, y: cy - m, width: 2 * m, height: 2 * m }];
   if (bubbleOn) rs.push(boxOf(bubble)); if (inputOpen) rs.push(boxOf(bar));
-  if (ringOpen || ringClosing) { const R = ROUT() + 26; rs.push({ x: cx - R, y: cy - R, width: 2 * R, height: 2 * R }); }
+  if (ringOpen || ringClosing) { const R = ROUT() + 26; rs.push({ x: cx - R, y: cy - R, width: 2 * R, height: 2 * R, round: true }); }
   miku.send('shape:set', rs);
 }
 let ignoring = null;
@@ -242,7 +242,7 @@ mascot.addEventListener('pointerleave', cancelHover);
 
 // ───────────── перетаскивание / клик ─────────────
 let down = null;
-mascot.addEventListener('pointerdown', (e) => { if (e.button !== 0) return; mascot.setPointerCapture(e.pointerId); down = { sx: e.clientX, sy: e.clientY, ox: cx, oy: cy, moved: false }; });
+mascot.addEventListener('pointerdown', (e) => { if (e.button !== 0) return; mascot.setPointerCapture(e.pointerId); down = { sx: e.clientX, sy: e.clientY, ox: cx, oy: cy, moved: false }; miku.send('win:lock', true); });
 mascot.addEventListener('pointermove', (e) => {
   if (!down) return;
   const dx = e.clientX - down.sx, dy = e.clientY - down.sy;
@@ -251,6 +251,7 @@ mascot.addEventListener('pointermove', (e) => {
 });
 mascot.addEventListener('pointerup', () => {
   const d = down; down = null; if (!d) return;
+  miku.send('win:lock', false);
   if (d.moved) { dragging = dragging2 = false; stage.classList.remove('dragging'); armed = false; miku.invoke('cfg:save', { pos: { x: Math.round(cx), y: Math.round(cy) } }); place(); }
   else if (hoverMode()) { closeRing(true); armed = false; if (inputOpen) { closeInput(); hideBubble(); } else openInput('ask'); }
   else if (ringOpen) { closeRing(); armed = false; }                 // режим «по клику»: клик открывает/закрывает меню

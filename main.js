@@ -42,7 +42,7 @@ function displayForPoint(p) { return screen.getDisplayNearestPoint(p || screen.g
 // полноэкранным и прячет/блокирует панель задач (в т.ч. автоскрываемую). Уровень 'floating' — ниже панели задач и диалогов.
 const INSET = 2;
 const fitArea = wa => ({ x: wa.x + INSET, y: wa.y + INSET, width: wa.width - 2 * INSET, height: wa.height - 2 * INSET });
-const OVERLAY_LEVEL = 'floating';
+const OVERLAY_LEVEL = 'screen-saver'; // 'floating' уходил под обычные окна; панель задач теперь спасает зазор INSET, а не уровень
 function createMain() {
   const wa = fitArea(screen.getPrimaryDisplay().workArea);
   win = new BrowserWindow({
@@ -52,28 +52,43 @@ function createMain() {
   });
   win.setAlwaysOnTop(!!store.settings.alwaysOnTop, OVERLAY_LEVEL);
   try { win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (_) {}
-  shape([{ x: 0, y: 0, width: 1, height: 1 }]);
+  setIgnoreNow(true);
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.once('ready-to-show', () => win.showInactive());
 }
-const shapeMode = () => (process.platform !== 'darwin' && win && typeof win.setShape === 'function' ? 'shape' : 'forward');
+// Клики сквозь прозрачные места: вместо win.setShape (на Windows он обрезает саму картинку — строка и меню выглядели «вырезанными» —
+// и неверно считает масштаб экрана) главный процесс сам проверяет, попал ли курсор в интерактивную область, и переключает
+// setIgnoreMouseEvents. Всё окно при этом рисуется целиком.
+const shapeMode = () => 'shape';
+let hitRects = [{ x: 0, y: 0, width: 1, height: 1 }], hitLock = false, ignoreNow = null;
+function setIgnoreNow(v) { if (ignoreNow === v || !win || win.isDestroyed()) return; ignoreNow = v; try { win.setIgnoreMouseEvents(v, { forward: true }); } catch (_) {} }
+function applyHit(x, y) {
+  if (hitLock) return setIgnoreNow(false);
+  const inside = hitRects.some(r => r.round
+    ? Math.hypot(x - (r.x + r.width / 2), y - (r.y + r.height / 2)) <= r.width / 2
+    : x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height);
+  setIgnoreNow(!inside);
+}
 function shape(rects) {
+  hitRects = rects.map(r => ({ x: r.x, y: r.y, width: r.width, height: r.height, round: !!r.round }));
   if (!win || win.isDestroyed()) return;
-  try {
-    if (shapeMode() === 'shape') win.setShape(rects.map(r => ({ x: Math.max(0, Math.round(r.x)), y: Math.max(0, Math.round(r.y)), width: Math.max(1, Math.round(r.width)), height: Math.max(1, Math.round(r.height)) })));
-  } catch (_) {}
+  const p = screen.getCursorScreenPoint(), b = win.getBounds(); applyHit(p.x - b.x, p.y - b.y);
 }
 // Курсор опрашивается в главном процессе: окно с setShape не получает pointermove вне своей формы,
 // поэтому меню не могло ни «перевооружиться» после клика, ни закрыться при уходе курсора.
 let lastCur = '';
 function startCursorPoll() {
+  let tick = 0;
   setInterval(() => {
     if (!win || win.isDestroyed() || !win.isVisible()) return;
+    // раз в ~1.5 с подтверждаем «поверх всех окон»: Windows иногда роняет topmost-флаг, когда активируется другое приложение
+    if (++tick % 60 === 0 && store.settings.alwaysOnTop) { try { if (!win.isAlwaysOnTop()) win.setAlwaysOnTop(true, OVERLAY_LEVEL); win.moveTop(); } catch (_) {} }
     const p = screen.getCursorScreenPoint(), b = win.getBounds(), x = p.x - b.x, y = p.y - b.y, k = x + ',' + y;
-    if (k === lastCur) return; lastCur = k; toWin('cursor', { x, y });
-  }, 40);
+    if (k === lastCur) return; lastCur = k; applyHit(x, y); toWin('cursor', { x, y });
+  }, 25);
 }
 ipcMain.on('shape:set', (_e, rects) => shape(Array.isArray(rects) && rects.length ? rects : [{ x: 0, y: 0, width: 1, height: 1 }]));
+ipcMain.on('win:lock', (_e, v) => { hitLock = !!v; if (hitLock) setIgnoreNow(false); });
 ipcMain.on('win:ignore', (_e, v) => { try { win.setIgnoreMouseEvents(!!v, { forward: true }); } catch (_) {} });
 ipcMain.handle('win:focus', () => { try { win.focus(); win.webContents.focus(); } catch (_) {} });
 ipcMain.handle('win:hide', () => win && win.hide());

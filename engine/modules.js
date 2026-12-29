@@ -1,5 +1,8 @@
 // Модули-навыки (из телефонной версии): включённые добавляют свои инструкции в мозг. Свои — из JSON.
 const BUILTIN = [
+  // Модули-движки: думает настоящая программа, а не нейросеть. Ставятся кнопкой «Установить» (Stockfish скачивается).
+  { id: 'chess', engine: true, title: 'Шахматы · Stockfish 17.1', desc: 'Настоящий движок Stockfish на полной силе (NNUE, ≈3500 Elo) считает ход за Мику. Скачивается при установке (~80 МБ).', prompt: 'МОДУЛЬ «ШАХМАТЫ» (реальный движок Stockfish, полная сила). НЕ считай ходы сама. Алгоритм: 1) по скриншоту определи позицию и запиши FEN целиком (6 полей: расстановка, чей ход w/b, рокировки KQkq или -, взятие на проходе или -, 0 1); учитывай ориентацию доски — чьи фигуры снизу; 2) вызови engine: target="chess" (если чёрные снизу — "chess-flip"), text=FEN, amount=мс на размышление (3000 по умолчанию, до 20000), x,y,x2,y2 — рамка ДОСКИ (только 64 клетки, без рамки и подписей) на скриншоте; 3) в out придёт «ЛУЧШИЙ ХОД STOCKFISH: e2e4 …» и центры клеток — кликни по клетке «из», затем по клетке «в» (два click; рокировка — ход короля; при превращении выбери фигуру из хода); 4) wait, новый скриншот, перечитай позицию и повтори. Если FEN считан неуверенно — сначала zoom или новый скриншот, а не ход.' },
+  { id: 'boardgames', engine: true, title: 'Настольные игры · решатели', desc: 'Крестики-нолики, 4 в ряд, судоку — идеальные ходы и решения встроенными алгоритмами.', prompt: 'МОДУЛЬ «НАСТОЛЬНЫЕ ИГРЫ» (встроенные решатели, не угадывай сама). Вызывай engine с target и text: • tictactoe — 9 клеток по строкам через пробел, X/O/точка, напр. «XO. .X. ..O|O» (после | — чей ход, необязательно); • connect4 — 6 строк по 7 клеток сверху вниз через пробел, X/O/точка, напр. «....... ....... ....... ...X... ..XO... .XOXO..|X»; • sudoku — 81 цифра (9 строк по 9, пусто=0). Результат придёт в out («ЛУЧШИЙ ХОД: …» или «РЕШЕНИЕ …») — выполни его кликами и вводом. После каждого хода смотри скриншот и перечитывай поле.' },
   { id: 'messenger', title: 'Мессенджеры', desc: 'Пишет и отвечает за пользователя в Telegram, WhatsApp, Discord, почте.', prompt: 'МОДУЛЬ «МЕССЕНДЖЕРЫ»: просьба написать/ответить/отправить — явная команда. 1) win_focus или open_app нужного мессенджера; 2) найди чат (клик по нему или поиск ctrl+k / ctrl+f); 3) type_into по полю «Сообщение» с amount=1 (Enter отправляет); в Discord/Slack/Telegram Shift+Enter — перенос строки. Если нужно «ответить на последнее» — прочитай переписку на скриншоте, ответь по смыслу, коротко и в стиле пользователя. Не пересылай чужие личные данные и пароли. После отправки проверь по скриншоту, что сообщение появилось.' },
   { id: 'artist', title: 'Художник', desc: 'Рисует красиво: SVG-картины и рисунки мышью в Paint и браузере.', prompt: 'МОДУЛЬ «ХУДОЖНИК»: для «нарисуй X» сначала придумай композицию (фон, главный объект, детали, свет), палитру из 5–8 цветов и выводи ПЛАВНЫЕ контуры кривыми Безье. Картину показывай через art (полная SVG с градиентами). Если просят рисовать в Paint/на холсте — открой программу, выбери кисть, определи прямоугольник холста и ячейки палитры на скриншоте и вызови draw с svg и palette; крупные заливки — path с fill, детали — отдельные path/линии, толщину кисти подбирай (brush 4–10). Для повторения готовой картинки: draw с {"image": путь, "colors": 8}.' },
 
@@ -10,12 +13,13 @@ const BUILTIN = [
 ];
 const AI_PROMPT = 'Помоги создать модуль для ИИ-помощницы Мику. Верни ТОЛЬКО JSON: {"id":"латиницей","title":"Название","desc":"1 строка","prompt":"подробные инструкции для Мику: когда включаться, какие инструменты использовать и как"}. Тема модуля: ';
 
+const hooks = { installed: () => true };   // main.js подставляет проверку «движок установлен»
 const cfg = store => (store.settings.modules = store.settings.modules || { on: ['messenger', 'artist'], custom: [] });
 const all = store => [...BUILTIN, ...(cfg(store).custom || [])];
 const isOn = (store, id) => cfg(store).on.includes(id);
 function setOn(store, id, on) { const c = cfg(store); c.on = on ? [...new Set([...c.on, id])] : c.on.filter(x => x !== id); store.setSettings({ modules: c }); }
 function activePrompt(store) {
-  const on = all(store).filter(m => isOn(store, m.id));
+  const on = all(store).filter(m => isOn(store, m.id) && (!m.engine || hooks.installed(m.id)));
   return on.length ? 'УСТАНОВЛЕННЫЕ МОДУЛИ (используй, когда уместно):\n' + on.map(m => m.prompt.slice(0, 1600)).join('\n') : '';
 }
 /** @returns null при успехе или текст ошибки */
@@ -30,4 +34,4 @@ function importJson(store, txt) {
   } catch (e) { return 'Не похоже на модуль: ' + String(e.message).slice(0, 60); }
 }
 function removeCustom(store, id) { const c = cfg(store); c.custom = (c.custom || []).filter(m => m.id !== id); c.on = c.on.filter(x => x !== id); store.setSettings({ modules: c }); }
-module.exports = { BUILTIN, AI_PROMPT, all, isOn, setOn, activePrompt, importJson, removeCustom };
+module.exports = { hooks, BUILTIN, AI_PROMPT, all, isOn, setOn, activePrompt, importJson, removeCustom };

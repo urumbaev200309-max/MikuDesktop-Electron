@@ -108,7 +108,7 @@ function artToLayers(art, brush) {
     const sv = svgToShapes(art.svg); w = sv.w; h = sv.h;
     for (const s of sv.shapes) {
       const polys = s.polys.map(p => ({ ...p, pts: p.pts.map(q => [q[0] - sv.x0, q[1] - sv.y0]) }));
-      if (s.fill) hatch(polys.filter(p => p.pts.length > 2), Math.max(brush * 0.85, 0.5)).forEach(st => add(s.fill, st));
+      if (s.fill && !art.nohatch) hatch(polys.filter(p => p.pts.length > 2), Math.max(brush * 0.85, 0.5)).forEach(st => add(s.fill, st));
       if (s.stroke) polys.forEach(p => add(s.stroke, p.pts));
       else if (s.fill) polys.forEach(p => add(s.fill, p.pts));          // контур цветом заливки — ровный край
     }

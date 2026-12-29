@@ -2,7 +2,44 @@
 const fs = require('fs');
 const path = require('path');
 
-const MODEL_MAX = 6 * 1048576, SAMPLE_MAX = 1500000, SAMPLES_TOTAL = 6000000;
+const MODEL_MAX = 64 * 1048576, SAMPLE_MAX = 1500000, SAMPLES_TOTAL = 6000000;
+const MODEL_PROMPT = `Создай файл модели для приложения Miku AI Помощник: один валидный JSON, без пояснений и без markdown — только JSON.
+Персонаж: <ОПИШИ СВОЕГО ПЕРСОНАЖА>. Стиль: <пиксель-арт 32x32 / 48x48 / чиби — на выбор>.
+
+ФОРМАТ:
+{
+ "format": "miku-model", "version": 2, "name": "Имя", "scale": 8,
+ "palette": {"1":"#1B1B2F","2":"#FFB74D","3":"#FFFFFF"},
+ "frames": {"idle": ["...строки..."], "blink": ["..."]},
+ "animations": {"idle": {"speed": 1, "frames": [["idle",1300],["idle2",1300]], "motion": {"bobY":3,"bobHz":0.45}}},
+ "aliases": {"excited":"happy","proud":"happy","cry":"sad"},
+ "theme": {"accent":"#00e5cc","accent2":"#ff6fa5","bgTop":"#0b2d32"}
+}
+Кадр — массив строк одной длины: '.' — прозрачный пиксель, остальные символы — ключи палитры. Либо {"png":"base64 без data:"} для готовой картинки. Размер кадров любой (хоть 16x16, хоть 256x256), но ВСЕ кадры одного размера, ноги у нижнего края по центру. Ограничений на число кадров, размеры и число анимаций нет — рисуй столько, сколько нужно, но держи файл компактным.
+
+КАДРЫ (обязателен только idle; чем больше нарисуешь, тем живее персонаж; недостающие приложение заменяет ближайшими):
+покой: idle, idle2, idle3, idle4, blink, look_l, look_r
+речь: talk1, talk2, talk3
+ходьба: walk1, walk2, walk3, walk4
+радость: happy, happy2, excited, laugh1, laugh2, giggle, cheer1, cheer2, proud, sparkle, wink
+нежность: love1, love2, hug, shy
+грусть: sad, sad2, cry
+злость: angry, annoyed
+удивление и страх: surprised, surprised2, scared, dizzy, confused
+мысли и скука: think1, think2, think3, bored
+сон: sleep, sleep2, sleep3, yawn, sleepy
+жесты: wave1, wave2, wave3, dance1, dance2, dance3, dance4, held
+
+АНИМАЦИИ (id), которые вызывает приложение: idle, talk, think, happy, excited, proud, cheer, laugh, giggle, clap, wave, dance, surprised, scared, dizzy, confused, held, spin, poke, nod, shake_no, bow, wiggle, peek, stretch, sleep, sleepy, yawn, bored, sigh, sad, cry, angry, annoyed, love, hug, shy, wink, sparkle, look, walk.
+Если анимации с таким id нет, приложение берёт встроенную и показывает в ней твои кадры. Описывай animations только там, где персонаж должен двигаться по-особому.
+Анимация: {"speed": 1, "frames": [["имя_кадра", миллисекунды], ...], "motion": {...}}
+motion (всё необязательно): bobY (px вверх-вниз), bobHz, hop (px прыжка), hopHz, swayX (px вбок), rotate (градусы), rotateHz, tilt (постоянный наклон), squash (-0.15..0.15), shakeX (px дрожи), shakeHz, flipHz (поворот вокруг оси, 1.4 = оборот за 0.7 с).
+aliases: {"эмоция":"другая_анимация"} — для эмоций, которые не рисовал (например "excited":"happy", "scared":"surprised").
+
+КОГДА КАКАЯ РЕАКЦИЯ: тап — poke или happy; серия тапов — annoyed, затем dizzy, затем angry; долгое удержание — hug; быстрый бросок — spin; подключение зарядки — sparkle; отключение — sigh; утро — stretch; успех задачи — proud; неудача — cry; ответ с эмоцией — одноимённая анимация.
+
+КАЧЕСТВО: один стиль и одна палитра во всех кадрах; контур одного цвета; эмоции передавай глазами, бровями и ртом, а не перерисовкой всей фигуры; соседние кадры одной анимации отличаются на 1–3 детали, чтобы движение было плавным; лицо симметрично; положение ног не меняется между кадрами одного действия.
+Верни только JSON.`;
 const slug = s => String(s || '').toLowerCase().replace(/[^a-z0-9а-яё]+/gi, '_').replace(/^_+|_+$/g, '').slice(0, 28) || 'model';
 const MODES = ['builtin', 'samples', 'system', 'http', 'fish'];
 
@@ -36,7 +73,7 @@ function register(c) {
   function fromImage(buf, name) {
     let im = nativeImage.createFromBuffer(buf); if (im.isEmpty()) throw new Error('Не удалось открыть картинку (нужен PNG/JPG/WEBP).');
     const sz = im.getSize(); if (Math.max(sz.width, sz.height) > 512) im = sz.height >= sz.width ? im.resize({ height: 512 }) : im.resize({ width: 512 });
-    return { format: 'miku-model', version: 1, name: String(name).slice(0, 30), scale: 1, palette: {}, frames: { idle: { png: im.toPNG().toString('base64') } } };
+    return { format: 'miku-model', version: 1, name: String(name).slice(0, 80), scale: 1, palette: {}, frames: { idle: { png: im.toPNG().toString('base64') } } };
   }
   function saveModel(j) {
     const err = validateModel(j); if (err) throw new Error(err);
@@ -44,7 +81,7 @@ function register(c) {
     fs.writeFileSync(path.join(modelsDir(), id + '.json'), JSON.stringify(j)); return { id, name: j.name || id };
   }
   function addFile(f) {
-    if (fs.statSync(f).size > MODEL_MAX) throw new Error('Файл больше 6 МБ.');
+    if (fs.statSync(f).size > MODEL_MAX) throw new Error('Файл больше 64 МБ.');
     const buf = fs.readFileSync(f), ext = path.extname(f).toLowerCase();
     if (ext === '.json') { const j = JSON.parse(buf.toString('utf8')); if (!j.name) j.name = path.basename(f, '.json'); return saveModel(j); }
     return saveModel(fromImage(buf, path.basename(f, ext)));
@@ -88,7 +125,7 @@ function register(c) {
   ipcMain.handle('models:addUrl', wrap(async url => {
     if (!/^https:\/\//i.test(url || '')) return { error: 'Нужна ссылка https://…' };
     const r = await fetch(url, { redirect: 'follow' }); if (!r.ok) return { error: 'HTTP ' + r.status };
-    const buf = Buffer.from(await r.arrayBuffer()); if (buf.length > MODEL_MAX) return { error: 'Файл больше 6 МБ.' };
+    const buf = Buffer.from(await r.arrayBuffer()); if (buf.length > MODEL_MAX) return { error: 'Файл больше 64 МБ.' };
     const ct = String(r.headers.get('content-type') || ''), nm = decodeURIComponent((new URL(url).pathname.split('/').pop() || 'model').replace(/\.[a-z]+$/i, ''));
     const j = /json|text/.test(ct) || buf[0] === 0x7b ? JSON.parse(buf.toString('utf8')) : fromImage(buf, nm);
     if (!j.name) j.name = nm; const a = saveModel(j); use(a.id); return { ok: true, added: [a] };
@@ -102,7 +139,7 @@ function register(c) {
   }));
   ipcMain.handle('models:rename', wrap((id, name) => {
     if (BUILTIN.some(b => b.id === id)) return { error: 'Встроенную модель переименовать нельзя.' };
-    const f = fileOf(id), j = JSON.parse(fs.readFileSync(f, 'utf8')); j.name = String(name || '').trim().slice(0, 30) || j.name; fs.writeFileSync(f, JSON.stringify(j));
+    const f = fileOf(id), j = JSON.parse(fs.readFileSync(f, 'utf8')); j.name = String(name || '').trim().slice(0, 80) || j.name; fs.writeFileSync(f, JSON.stringify(j));
     if (activeId() === id) fs.copyFileSync(f, modelFile()); broadcast('model-changed'); return { ok: true };
   }));
   ipcMain.handle('models:export', wrap(async id => {
@@ -114,6 +151,34 @@ function register(c) {
   // ───────────── голос ─────────────
   const readV = () => { try { return JSON.parse(fs.readFileSync(voiceFile(), 'utf8')); } catch (_) { return null; } };
   const writeV = v => { fs.writeFileSync(voiceFile(), JSON.stringify(v)); broadcast('voice-changed'); };
+  ipcMain.handle('models:aiprompt', () => { require('electron').clipboard.writeText(MODEL_PROMPT); return true; });
+  ipcMain.handle('backup:export', wrap(async withKeys => {
+    const r = await dialog.showSaveDialog(parent(), { defaultPath: 'miku_backup.json', filters: [{ name: 'JSON', extensions: ['json'] }] });
+    if (r.canceled || !r.filePath) return { canceled: true };
+    const d = JSON.parse(JSON.stringify(store.d));
+    if (!withKeys) { d.settings.apiKey = ''; d.settings.keys = {}; }
+    const models = {};
+    for (const f of fs.readdirSync(modelsDir())) if (f.endsWith('.json')) models[f] = fs.readFileSync(path.join(modelsDir(), f), 'utf8');
+    let voice = null;
+    try { voice = fs.readFileSync(voiceFile(), 'utf8'); } catch (_) {}
+    fs.writeFileSync(r.filePath, JSON.stringify({ type: 'miku-backup', v: 2, time: Date.now(), data: d, models, voice }));
+    return { ok: true, models: Object.keys(models).length };
+  }));
+  ipcMain.handle('backup:import', wrap(async () => {
+    const r = await dialog.showOpenDialog(parent(), { properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] });
+    if (r.canceled || !r.filePaths[0]) return { canceled: true };
+    const j = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8'));
+    if (j.type !== 'miku-backup' || !j.data) return { error: 'Это не файл резервной копии Мику.' };
+    const keep = { apiKey: store.settings.apiKey, keys: { ...(store.settings.keys || {}) } };
+    const ds = j.data.settings || {};
+    store.d = { ...store.d, ...j.data, settings: { ...store.d.settings, ...ds, perms: { ...store.d.settings.perms, ...(ds.perms || {}) }, apiKey: ds.apiKey || keep.apiKey, keys: { ...keep.keys, ...(ds.keys || {}) } } };
+    store.save();
+    for (const [f, txt] of Object.entries(j.models || {})) { const n = path.basename(f); if (/\.json$/i.test(n)) fs.writeFileSync(path.join(modelsDir(), n), String(txt)); }
+    if (j.voice) fs.writeFileSync(voiceFile(), String(j.voice));
+    try { use(store.settings.modelId || 'miku'); } catch (_) {}
+    broadcast('cfg-changed'); broadcast('model-changed'); broadcast('voice-changed');
+    return { ok: true };
+  }));
   ipcMain.handle('voice:get', () => readV());
   ipcMain.handle('voice:save', wrap(patch => {
     const v = { format: 'miku-voice', version: 1, name: 'Мой голос', mode: 'builtin', ...(readV() || {}), ...(patch || {}) };

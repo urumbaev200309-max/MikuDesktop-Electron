@@ -3,12 +3,15 @@
 html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; user-select: none;
   font-family: system-ui, "Segoe UI", "Noto Sans", sans-serif; }
 #stage { position: absolute; inset: 0; --cx: 200px; --cy: 200px; }
-#mascot, #halo, #ringwrap { transition: left .28s cubic-bezier(.2,.9,.3,1), top .28s cubic-bezier(.2,.9,.3,1); }
-.dragging #mascot, .dragging #halo, .dragging #ringwrap { transition: none; }
+#mascot, #hat, #halo, #ringwrap { transition: left .28s cubic-bezier(.2,.9,.3,1), top .28s cubic-bezier(.2,.9,.3,1); }
+.dragging #mascot, .dragging #hat, .dragging #halo, .dragging #ringwrap { transition: none; }
 #mascot { position: absolute; left: var(--cx); top: var(--cy); width: var(--size); height: var(--size);
   margin: calc(var(--size) / -2) 0 0 calc(var(--size) / -2); image-rendering: pixelated; cursor: grab;
   will-change: transform; filter: drop-shadow(0 6px 8px rgba(0,0,0,.35)); z-index: 5; }
 #mascot:active { cursor: grabbing; }
+#hat { position: absolute; left: var(--cx); top: var(--cy); width: var(--size); height: var(--size); margin: calc(var(--size) / -2) 0 0 calc(var(--size) / -2);
+  pointer-events: none; z-index: 6; will-change: transform; display: none; }
+#hat img { position: absolute; image-rendering: pixelated; display: block; }
 #chip { position: absolute; left: var(--cx); top: calc(var(--cy) + var(--size) / 2 + 6px); transform: translate(-50%, 4px); z-index: 6; display: none;
   padding: 5px 14px; border-radius: 99px; background: var(--dark); color: #fff; font: 600 13px system-ui, sans-serif; white-space: nowrap; max-width: 360px;
   overflow: hidden; text-overflow: ellipsis; border: 2px solid var(--a2); pointer-events: none; box-shadow: 0 0 14px color-mix(in srgb, var(--a2) 40%, transparent); }

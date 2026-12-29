@@ -1,4 +1,4 @@
-const { app, BrowserWindow, globalShortcut, ipcMain, Tray, Menu, screen, clipboard, nativeImage, dialog, desktopCapturer, Notification, session, shell } = require('electron');
+const { app, BrowserWindow, globalShortcut, ipcMain, Tray, Menu, screen, clipboard, nativeImage, dialog, desktopCapturer, Notification, session, shell, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -15,6 +15,10 @@ const library = require('./engine/library');
 const rel = require('./engine/relation');
 const lines = require('./engine/lines');
 const monitor = require('./engine/monitor');
+const { Engines } = require('./engine/engines');
+const calendar = require('./engine/calendar');
+const gender = require('./engine/gender');
+const appicon = require('./engine/appicon');
 
 if (process.platform === 'linux') {
   app.commandLine.appendSwitch('enable-transparent-visuals');
@@ -24,13 +28,35 @@ if (process.platform === 'linux') {
 }
 if (!app.requestSingleInstanceLock()) app.quit();
 
-let store, control, agent, perms, tools, win = null, settingsWin = null, helperWin = null, tray = null;
+let store, control, agent, perms, tools, engines, win = null, settingsWin = null, helperWin = null, tray = null;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const userDir = () => app.getPath('userData');
 const modelFile = () => path.join(userDir(), 'model.json');
-const toWin = (ch, ...a) => { try { win && !win.isDestroyed() && win.webContents.send(ch, ...a); } catch (_) {} };
-const broadcast = (ch, ...a) => BrowserWindow.getAllWindows().forEach(w => { try { w.webContents.send(ch, ...a); } catch (_) {} });
+const modelJson = () => { try { return JSON.parse(fs.readFileSync(modelFile(), 'utf8')); } catch (_) { return {}; } };
+const isMale = () => !!store && gender.isMale(store.settings, modelJson().gender);
+const fixText = t => (isMale() ? gender.fix(t) : t);   // мужской маскот говорит о себе в мужском роде
+const toWin = (ch, ...a) => { try { if (ch === 'say' && typeof a[0] === 'string') a[0] = fixText(a[0]); if (ch === 'emote' && typeof a[1] === 'string') a[1] = fixText(a[1]); win && !win.isDestroyed() && win.webContents.send(ch, ...a); } catch (_) {} };
+const broadcast = (ch, ...a) => { if (ch === 'model-changed') setTimeout(() => refreshIcon(), 80); BrowserWindow.getAllWindows().forEach(w => { try { w.webContents.send(ch, ...a); } catch (_) {} }); };
+
+// ───────────── иконка приложения: цвет и маскот в уголке — от текущей модели ─────────────
+let appIcon = null;
+const spriteOf = im => { const { width: w, height: h } = im.getSize(), bgra = im.toBitmap(), data = Buffer.alloc(w * h * 4); for (let i = 0; i < w * h * 4; i += 4) { data[i] = bgra[i + 2]; data[i + 1] = bgra[i + 1]; data[i + 2] = bgra[i]; data[i + 3] = bgra[i + 3]; } return { w, h, data }; };
+function refreshIcon() {
+  try {
+    let j = {}; try { j = JSON.parse(fs.readFileSync(modelFile(), 'utf8')); } catch (_) {}
+    const idle = j.frames && j.frames.idle; let sp = null;
+    if (Array.isArray(idle)) sp = appicon.spriteFromRows(idle, j.palette);
+    else if (idle && idle.png) sp = spriteOf(nativeImage.createFromBuffer(Buffer.from(idle.png, 'base64')));
+    else if (!idle) sp = spriteOf(nativeImage.createFromPath(path.join(__dirname, 'renderer', 'assets', 'miku_idle.png')));
+    const th = j.theme || {};
+    appIcon = nativeImage.createFromBuffer(appicon.png(appicon.render(256, { sprite: sp, accent: th.accent || j.accent, accent2: th.accent2 }), 256, 256));
+    if (process.env.MIKU_ICON_DUMP) fs.writeFileSync(process.env.MIKU_ICON_DUMP, appIcon.toPNG());   // для проверки
+    for (const w of [win, settingsWin, helperWin, artWin]) if (w && !w.isDestroyed()) { try { w.setIcon(appIcon); } catch (_) {} }
+    if (tray) { try { tray.setImage(appIcon.resize({ width: 32, height: 32 })); } catch (_) {} }
+    if (process.platform === 'darwin' && app.dock) { try { app.dock.setIcon(appIcon); } catch (_) {} }
+  } catch (e) { if (process.env.MIKU_ICON_DUMP) console.error('icon error', e); }
+}
 const modelName = () => { try { return JSON.parse(fs.readFileSync(modelFile(), 'utf8')).name || 'Мику'; } catch (_) { return 'Мику'; } };
 const line = k => lines.pick(k, modelName());
 
@@ -108,13 +134,18 @@ function summon() {
   win.focus(); win.webContents.focus();
   toWin('summon', store.settings.summonToCursor ? { x: p.x - wa.x, y: p.y - wa.y } : null);
 }
+function raiseOnFocus(w) {
+  w.on('focus', () => { try { w.setAlwaysOnTop(true, OVERLAY_LEVEL, 1); } catch (_) {} });
+  w.on('blur', () => { try { w.setAlwaysOnTop(false); } catch (_) {} });
+}
 function openSettings() {
   if (settingsWin && !settingsWin.isDestroyed()) { settingsWin.show(); settingsWin.focus(); return; }
   settingsWin = new BrowserWindow({
     width: 980, height: 720, minWidth: 760, minHeight: 560, title: 'Мику — настройки', backgroundColor: '#071a1e', autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true }
   });
-  settingsWin.setMenu(null);
+  settingsWin.setMenu(null); if (appIcon) settingsWin.setIcon(appIcon);
+  raiseOnFocus(settingsWin);
   settingsWin.loadFile(path.join(__dirname, 'renderer', 'settings.html'));
 }
 function createTray() {
@@ -244,6 +275,7 @@ async function showArt(svg, title) {
   const W = Math.max(320, Math.round(vw * k)), H = Math.max(320, Math.round(vh * k));
   if (!artWin || artWin.isDestroyed()) {
     artWin = new BrowserWindow({ width: W, height: H, useContentSize: true, title: 'Рисунок Мику', backgroundColor: '#ffffff', autoHideMenuBar: true, webPreferences: { contextIsolation: true, sandbox: true } });
+    raiseOnFocus(artWin);
     await artWin.loadFile(path.join(__dirname, 'renderer', 'art.html'));
   } else { artWin.setContentSize(W, H); artWin.show(); }
   artWin.setTitle('Рисунок Мику — ' + name);
@@ -273,13 +305,14 @@ function buildAgent() {
     perms, control, store, trash: p => shell.trashItem(p), openPath: p => shell.openPath(p), reveal: p => shell.showItemInFolder(p),
     notify: (t, b) => { try { new Notification({ title: t, body: b }).show(); } catch (_) {} },
     clipboard: { read: () => clipboard.readText(), write: t => clipboard.writeText(t) }, say: (t, e) => toWin('say', t, e),
-    art: showArt, screenInfo: async () => screenInfo() + '; активное окно: ' + await control.activeTitle().catch(() => '?')
+    engines, art: showArt, screenInfo: async () => screenInfo() + '; активное окно: ' + await control.activeTitle().catch(() => '?')
   });
   agent = new Agent({
+    persona: () => gender.persona(store.settings, modelJson().gender, modelName()),
     store, brain, control, capture, confirm: confirmDialog, perms, tools, openApp, runCommand, line, loadImage,
     openUrl: async u => { if (!/^https?:\/\//i.test(u || '')) return false; await shell.openExternal(u); return true; },
     env: a => `${new Date().toLocaleString('ru-RU')}; ОС: ${process.platform}; активное окно: ${a || 'неизвестно'}`,
-    say: (text, emo) => toWin('say', text, emo), status: (st, detail) => toWin('status', st, detail || '')
+    emote: k => toWin('emote', k), say: (text, emo) => toWin('say', text, emo), status: (st, detail) => toWin('status', st, detail || '')
   });
 }
 async function tryOffline(t) {
@@ -290,6 +323,13 @@ async function tryOffline(t) {
   return ok ? { text: `Открываю ${name}!`, emotion: 'happy' } : { text: `Не нашла «${name}».`, emotion: 'sad' };
 }
 async function runGoal(text, extra = {}) {
+  const tm = /^(научись|правило)\s*[:：]\s*([\s\S]+)$/i.exec(text);
+  if (tm) {
+    const ok = store.teach('', tm[2]);
+    store.addHistory('Вы', text);
+    toWin('say', ok ? 'Запомнила правило! 🎓' : 'Правило слишком короткое.', ok ? 'happy' : 'shy');
+    return { ok: true };
+  }
   if (agent.running) return { busy: true };
   const off = !extra.screen ? await tryOffline(text) : null;
   if (off) { store.addHistory('Вы', text); store.addHistory('Мику', off.text); toWin('say', off.text, off.emotion); return { ok: true }; }
@@ -297,6 +337,23 @@ async function runGoal(text, extra = {}) {
   agent.run(goal);
   return { ok: true };
 }
+ipcMain.handle('ai:stop', () => { agent.stop(); toWin('say', line('stopped'), 'surprised'); return true; });
+ipcMain.handle('lessons:teach', (_e, app, text) => (store.teach(String(app || '').trim().slice(0, 40), text) ? { ok: true } : { error: 'Правило слишком короткое.' }));
+ipcMain.handle('lessons:export', async () => {
+  const r = await dialog.showSaveDialog(settingsWin || win, { defaultPath: 'miku_lessons.json', filters: [{ name: 'JSON', extensions: ['json'] }] });
+  if (r.canceled || !r.filePath) return { canceled: true };
+  fs.writeFileSync(r.filePath, JSON.stringify({ type: 'miku-lessons', v: 2, lessons: store.d.lessons }));
+  return { ok: true, count: store.d.lessons.length };
+});
+ipcMain.handle('lessons:import', async () => {
+  const r = await dialog.showOpenDialog(settingsWin || win, { properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] });
+  if (r.canceled || !r.filePaths[0]) return { canceled: true };
+  try {
+    const j = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8'));
+    if (j.type !== 'miku-lessons' || !Array.isArray(j.lessons)) return { error: 'Это не файл обучений Мику.' };
+    return { ok: true, count: store.importLessons(j.lessons) };
+  } catch (_) { return { error: 'Не удалось прочитать файл.' }; }
+});
 ipcMain.handle('ai:ask', (_e, req = {}) => runGoal(String(req.text || '').trim(), req));
 ipcMain.handle('ai:cancel', () => { agent.stop(); toWin('status', 'idle', ''); return true; });
 ipcMain.handle('ai:voice', async (_e, audio) => {
@@ -339,15 +396,23 @@ ipcMain.handle('cfg:save', (_e, patch = {}) => {
 ipcMain.handle('hotkey:pause', (_e, pause) => { if (pause) globalShortcut.unregisterAll(); else regHotkeys(); });
 ipcMain.handle('win:settings', openSettings);
 ipcMain.handle('app:quit', () => app.quit());
-ipcMain.handle('line', (_e, k) => (k === 'greet' ? lines.greeting(modelName()) : line(k)));
+ipcMain.handle('line', (_e, k) => fixText(k === 'greet' ? lines.greeting(modelName()) : line(k)));
 ipcMain.handle('rel:get', () => { const r = rel.get(store); const st = rel.state(store); return { trust: Math.round(r.trust), name: st.name, color: st.color, tasks: r.tasks, kind: r.kind, rude: r.rude }; });
 ipcMain.handle('rel:reset', () => { store.d.relation = { trust: 60, tasks: 0, kind: 0, rude: 0, since: Date.now() }; store.save(); return true; });
 ipcMain.handle('mem:get', () => ({ facts: store.d.facts, lessons: store.d.lessons.map(l => ({ text: l.text, app: l.app, kind: l.kind, hits: l.hits })), history: store.recentHistory(30) }));
 ipcMain.handle('mem:clear', (_e, what) => { if (what === 'lessons') store.clearLessons(); else if (what === 'history') store.clearHistory(); else if (what === 'facts') { store.d.facts = []; store.save(); } return true; });
 ipcMain.handle('mem:removeFact', (_e, i) => { store.removeFact(i); return true; });
 ipcMain.handle('audit:get', () => (store.d.audit || []).slice(-80).reverse());
-ipcMain.handle('mod:list', () => mods.all(store).map(m => ({ id: m.id, title: m.title, desc: m.desc, custom: !!m.custom, on: mods.isOn(store, m.id) })));
-ipcMain.handle('mod:toggle', (_e, id, on) => { mods.setOn(store, id, !!on); return true; });
+ipcMain.handle('mod:list', () => mods.all(store).map(m => ({ id: m.id, title: m.title, desc: m.desc, custom: !!m.custom, engine: !!m.engine, installed: !m.engine || (m.id === 'chess' ? engines.installed('chess') : mods.isOn(store, m.id)), on: mods.isOn(store, m.id) && (!m.engine || engines.installed(m.id)) })));
+ipcMain.handle('mod:toggle', (_e, id, on) => { if (on && !engines.installed(id)) return false; mods.setOn(store, id, !!on); return true; });
+// Установка модуля-движка: Stockfish скачивается и проверяется запуском, решатели включаются сразу.
+ipcMain.handle('mod:install', async (_e, id) => {
+  const m = mods.all(store).find(x => x.id === id); if (!m || !m.engine) return { error: 'Этот модуль не требует установки' };
+  const r = await engines.install(id, (text, p) => broadcast('mod-progress', id, text, p), (u, o) => net.fetch(u, o));   // net.fetch — через системные прокси
+  if (r.ok) { mods.setOn(store, id, true); broadcast('cfg-changed'); }
+  return r;
+});
+ipcMain.handle('mod:uninstall', (_e, id) => { engines.uninstall(id); mods.setOn(store, id, false); return true; });
 ipcMain.handle('mod:remove', (_e, id) => { mods.removeCustom(store, id); return true; });
 ipcMain.handle('mod:aiprompt', () => { clipboard.writeText(mods.AI_PROMPT); return true; });
 ipcMain.handle('mod:import', async () => {
@@ -356,26 +421,87 @@ ipcMain.handle('mod:import', async () => {
   try { const err = mods.importJson(store, fs.readFileSync(r.filePaths[0], 'utf8')); return err ? { error: err } : { ok: true }; } catch (e) { return { error: String(e.message) }; }
 });
 
+// ───────────── календарь ─────────────
+ipcMain.handle('cal:get', () => calendar.view(store));
+ipcMain.handle('cal:add', (_e, ev) => { const ok = calendar.add(store, ev || {}); toWin('hat', calendar.hatKind(store)); return ok; });
+ipcMain.handle('cal:remove', (_e, id) => { calendar.remove(store, id); toWin('hat', calendar.hatKind(store)); return true; });
+ipcMain.handle('cal:hats', (_e, on) => { calendar.setHats(store, on); toWin('hat', calendar.hatKind(store)); return true; });
+ipcMain.handle('hat:kind', () => calendar.hatKind(store));
+// Где у кадра голова: считаем здесь (в рендерере холст с file:// «грязный» и пиксели читать нельзя). Алгоритм как на телефоне.
+const geomCache = new Map();
+ipcMain.handle('hat:geom', (_e, url) => {
+  url = String(url || ''); if (geomCache.has(url)) return geomCache.get(url);
+  let g = null;
+  try {
+    const im = url.startsWith('data:') ? nativeImage.createFromDataURL(url) : nativeImage.createFromPath(path.join(__dirname, 'renderer', url.replace(/^\.?\//, '')));
+    const { width: w, height: h } = im.getSize(), px = im.toBitmap();
+    if (w && h && px.length >= w * h * 4) {
+      let minX = w, maxX = -1, minY = h, maxY = -1;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (px[(y * w + x) * 4 + 3] > 40) { if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; }
+      if (maxX >= 0) {
+        const bw = maxX - minX + 1; let headY = minY, cx = (minX + maxX) / 2;
+        for (let y = minY; y <= maxY; y++) { let n = 0, sx = 0; for (let x = minX; x <= maxX; x++) if (px[(y * w + x) * 4 + 3] > 40) { n++; sx += x; } if (n >= bw * 0.30) { headY = y; cx = sx / n; break; } }
+        g = { w, h, minX, maxX, minY, maxY, headY, cx };
+      }
+    }
+  } catch (_) {}
+  if (geomCache.size > 300) geomCache.clear(); geomCache.set(url, g); return g;
+});
+
 // ───────────── своя модель (miku-model JSON) ─────────────
 ipcMain.handle('model:get', () => { try { return fs.readFileSync(modelFile(), 'utf8'); } catch (_) { return null; } });
 
 app.on('second-instance', summon);
+// Перед первым запуском новой версии копируем данные (*.json) в backups/pre-<версия> — на случай, если что-то пойдёт не так.
+function backupBeforeUpgrade() {
+  try {
+    const dir = userDir(), mark = path.join(dir, 'last-version.txt'), cur = app.getVersion();
+    let prev = ''; try { prev = fs.readFileSync(mark, 'utf8').trim(); } catch (_) {}
+    if (prev && prev !== cur) {
+      const to = path.join(dir, 'backups', 'pre-' + cur); fs.mkdirSync(to, { recursive: true });
+      for (const f of fs.readdirSync(dir)) if (/\.json$/i.test(f)) { try { fs.copyFileSync(path.join(dir, f), path.join(to, f)); } catch (_) {} }
+      const all = fs.readdirSync(path.join(dir, 'backups')).sort(); while (all.length > 5) fs.rmSync(path.join(dir, 'backups', all.shift()), { recursive: true, force: true });
+    }
+    fs.writeFileSync(mark, cur);
+  } catch (_) {}
+}
 app.whenReady().then(() => {
+  backupBeforeUpgrade();
   store = new Store(userDir());
   control = new Control({ tmpDir: path.join(userDir(), 'tmp'), clipboard: { read: () => clipboard.readText(), write: t => clipboard.writeText(t) } });
   session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'media'));
   session.defaultSession.setPermissionCheckHandler((_wc, perm) => perm === 'media');
+  engines = new Engines({ dir: path.join(userDir(), 'engines'), store, mods });
+  mods.hooks.installed = id => engines.installed(id);
   buildAgent();
   library.register({ ipcMain, dialog, nativeImage, userDir, broadcast, store, parent: () => settingsWin || win, appDir: __dirname, modelFile });
   setTimeout(() => {
     helperWin = new BrowserWindow({ show: false, width: 100, height: 100, webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true } });
     helperWin.loadFile(path.join(__dirname, 'renderer', 'helper.html'));
-    createMain(); createTray(); regHotkeys(); applyAutostart(); startCursorPoll();
+    createMain(); createTray(); refreshIcon(); regHotkeys(); applyAutostart(); startCursorPoll();
+    try {
+      const { powerMonitor } = require('electron');
+      let lastGreet = 0;
+      const greet = () => { if (Date.now() - lastGreet < 5 * 3600000) return; lastGreet = Date.now(); toWin('emote', 'greet', lines.greeting(modelName())); };
+      powerMonitor.on('on-ac', () => toWin('emote', 'plug'));
+      powerMonitor.on('on-battery', () => toWin('emote', 'unplug'));
+      powerMonitor.on('unlock-screen', greet);
+      powerMonitor.on('resume', greet);
+      powerMonitor.on('lock-screen', () => toWin('emote', 'sleepy'));
+    } catch (_) {}
+    // календарь: поздравление с праздником или твоей датой — один раз в день; шапка по сезону
+    const calCheck = () => {
+      if (!win || win.isDestroyed()) return;
+      toWin('hat', calendar.hatKind(store));
+      if (agent.running) return;
+      const g = calendar.dueGreeting(store); if (g) { calendar.markGreeted(store, g.key); toWin('say', g.text, g.anim); }
+    };
+    setTimeout(calCheck, 5000); setInterval(calCheck, 10 * 60000);
     setInterval(async () => {                                 // мониторинг ПК: предупреждает, если что-то не так
       if (!store.settings.monitor || agent.running || !win || !win.isVisible()) return;
       const w = await monitor.check(); if (w) toWin('say', w.text, w.emotion);
     }, 90000);
   }, process.platform === 'linux' ? 350 : 0);
 });
-app.on('will-quit', () => { globalShortcut.unregisterAll(); try { control.close(); } catch (_) {} });
+app.on('will-quit', () => { try { engines.shutdown(); } catch (_) {} globalShortcut.unregisterAll(); try { control.close(); } catch (_) {} });
 app.on('window-all-closed', () => {});

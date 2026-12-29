@@ -6,7 +6,7 @@ const DEFAULTS = {
   provider: 'gemini', apiKey: '', keys: {}, url: '', model: '', vision: true,
   personality: 'Ты — дружелюбная, живая и остроумная пиксельная Хацунэ Мику, помощница на компьютере. Отвечай коротко, тепло и по-русски.',
   hotkey: 'CommandOrControl+Alt+M', summonToCursor: true, menuTrigger: 'hover', alwaysOnTop: true, autostart: false, blip: true, size: 150,
-  idleChat: true, monitor: true, notes: '', pos: null,
+  idleChat: true, monitor: true, mascotGender: 'auto', notes: '', pos: null,
   safeMode: true, askFirst: false, planFirst: false, learning: true, learnAI: true, maxSteps: 25,
   perms: { screen: 'allow', control: 'ask', files_read: 'ask', files_write: 'ask', apps: 'ask', system: 'ask', network: 'ask' },
   fsRoots: '', blockedWords: 'парол, password, банк, bank, keepass, bitwarden, 1password, кошел, wallet, сбер, tinkoff, тинькофф, paypal, оплат, login, вход в',
@@ -57,34 +57,52 @@ class Store {
   }
 
   // ---------- уроки ----------
-  addLesson(text, app = '', kind = 'fail') {
-    text = String(text || '').trim().slice(0, 220);
-    if (text.length < 8) return;
+  addLesson(text, app = '', kind = 'fail', extra = {}) {
+    text = String(text || '').trim().slice(0, 260);
+    if (text.length < 8) return false;
     const t = tokens(text);
     for (const l of this.d.lessons) {
-      if (l.app === app && overlap(t, tokens(l.text)) >= 0.7) { l.hits++; l.ts = Date.now(); this.save(); return; }
+      if (l.app === app && overlap(t, tokens(l.text)) >= 0.7) {
+        l.hits = Math.max((l.hits || 1) + 1, extra.hits || 0); l.score = (l.score || 0) + (extra.score || 0); l.ts = Math.max(l.ts || 0, extra.ts || Date.now());
+        if (kind === 'user') l.kind = 'user';
+        if (text.length > l.text.length && l.kind === kind) l.text = text;
+        this.save(); return true;
+      }
     }
-    this.d.lessons.push({ text, app, kind, hits: 1, score: 0, ts: Date.now() });
-    if (this.d.lessons.length > 150) {
-      this.d.lessons.sort((a, b) => (b.score * 3 + b.hits) - (a.score * 3 + a.hits) || b.ts - a.ts);
-      this.d.lessons.length = 120;
+    this.d.lessons.push({ text, app, kind, hits: extra.hits || 1, score: extra.score || 0, ts: extra.ts || Date.now() });
+    if (this.d.lessons.length > 200) {
+      const w = l => (l.kind === 'user' ? 1e6 : 0) + this.lessonWeight(l);
+      this.d.lessons.sort((a, b) => w(b) - w(a)); this.d.lessons.length = 160;
     }
-    this.save();
+    this.save(); return true;
   }
-  relevantLessons(goal, app = '', limit = 6) {
-    const g = tokens(goal);
+  lessonWeight(l, now = Date.now()) {
+    const base = (l.hits || 1) + (l.score || 0) * 2;
+    if (l.kind === 'user') return base + 8;
+    return base * Math.pow(0.5, (now - (l.ts || now)) / (45 * 86400000));
+  }
+  teach(app, text) { return this.addLesson(text, String(app || '').trim() || '*', 'user', { hits: 3 }); }
+  importLessons(list) {
+    let n = 0;
+    for (const l of list || []) if (l && this.addLesson(l.text, l.app || '', l.kind || 'fail', { hits: l.hits || 1, score: l.score || 0, ts: l.ts })) n++;
+    return n;
+  }
+  relevantLessons(goal, app = '', limit = 8) {
+    const g = tokens(goal), now = Date.now();
     const scored = this.d.lessons.map(l => {
-      let s = l.score + Math.min(l.hits, 3);
-      if (l.app && app && app.toLowerCase().includes(l.app.toLowerCase())) s += 4;
-      s += Math.round(overlap(g, tokens(l.text)) * 6);
-      return { l, s };
-    }).filter(x => x.s > 1).sort((a, b) => b.s - a.s).slice(0, limit);
+      const mine = !!(l.app && l.app !== '*' && app && app.toLowerCase().includes(l.app.toLowerCase()));
+      const rel = overlap(g, tokens(l.text)), w = this.lessonWeight(l, now);
+      if (!mine && l.app !== '*' && rel < 0.4) return null;
+      if (w <= 0 && l.kind !== 'user') return null;
+      return { l, s: (mine ? 3 : l.app === '*' ? 1 : 0) + rel * 5 + w * 0.3 + (l.kind === 'user' ? 2 : 0) };
+    }).filter(Boolean).sort((a, b) => b.s - a.s).slice(0, limit);
     this.lastShown = scored.map(x => x.l);
-    return scored.map(x => `• ${x.l.app ? '[' + x.l.app + '] ' : ''}${x.l.text}`).join('\n');
+    const icon = l => (l.kind === 'user' || l.kind === 'feedback' ? '🎓' : l.kind === 'recipe' ? '✅' : '⚠');
+    return scored.map(x => `• ${icon(x.l)} ${x.l.app && x.l.app !== '*' ? '[' + x.l.app + '] ' : ''}${x.l.text}`).join('\n');
   }
   reinforce(success) {
-    for (const l of this.lastShown) l.score += success ? 1 : -1;
-    this.d.lessons = this.d.lessons.filter(l => l.score > -3);
+    for (const l of this.lastShown) { if (success) l.score = (l.score || 0) + 1; else if (l.kind !== 'user') l.score = (l.score || 0) - 1; }
+    this.d.lessons = this.d.lessons.filter(l => l.kind === 'user' || (l.score || 0) > -3);
     this.lastShown = []; this.save();
   }
   clearLessons() { this.d.lessons = []; this.d.uiMemory = {}; this.save(); }

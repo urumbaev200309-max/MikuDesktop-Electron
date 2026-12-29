@@ -7,6 +7,7 @@ const TABS = [
   ['voice', 'Голос', I('<path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>')],
   ['perms', 'Права', I('<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>')],
   ['agent', 'Агент и модули', I('<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>')],
+  ['cal', 'Календарь', I('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>')],
   ['mem', 'Память', I('<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>')],
   ['log', 'Журнал', I('<path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h8M8 17h5"/>')],
   ['about', 'Клавиши', I('<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/>')]
@@ -15,6 +16,7 @@ let cfg = await miku.invoke('cfg:get'), tab = 'ai';
 const save = async (p) => { const r = await miku.invoke('cfg:save', p); Object.assign(cfg, p); return r; };
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const toast = (t) => { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 2400); };
+document.addEventListener('click', async (e) => { if (e.target && e.target.id === 'mai2') { await miku.invoke('models:aiprompt'); toast('Скопировано — вставь в любой чат ИИ и допиши персонажа'); } });
 const sw = (k, label, sub = '') => `<div class="row"><label>${label}${sub ? `<small>${sub}</small>` : ''}</label><div class="sw"><input type="checkbox" data-k="${k}" ${cfg[k] ? 'checked' : ''}><i></i></div></div>`;
 document.addEventListener('click', (e) => {
   const b = e.target.closest('.btn'); if (!b) return;
@@ -128,7 +130,7 @@ P.ai.after = () => {
   };
 };
 P.look = async () => { MS = await miku.invoke('models:list'); return `<h2>Мику</h2><p class="sub">Облик, поведение и горячие клавиши.</p>
-  <div class="card"><h3>Модели</h3><p class="sub" style="margin:0 0 10px">Выбери облик, добавь свой (.json miku-model, PNG, JPG, WEBP) или перетащи файл сюда.</p>
+  <div class="card"><h3>Модели</h3><p class="sub" style="margin:0 0 10px">Выбери облик, добавь свой (.json miku-model, PNG, JPG, WEBP) или перетащи файл сюда.</p><div class="row"><button class="btn" id="mai2">📋 Промпт для ИИ-генерации модели</button></div>
   <div class="gal" id="gal">${(MS || []).map((m, i) => `<div class="mdl ${m.active ? 'on' : ''}" data-id="${esc(m.id)}"><div class="mth" data-i="${i}"></div><b>${esc(m.name)}</b><div class="mb"><button class="btn" data-use>${m.active ? '✓ Выбрана' : 'Выбрать'}</button>${m.builtin ? '' : '<button class="btn" data-ren title="Переименовать">✎</button><button class="btn dng" data-del title="Удалить">✕</button>'}</div></div>`).join('')}</div>
   <div class="row"><button class="btn pri" id="madd">＋ Добавить модель</button><button class="btn" id="murl">🔗 По ссылке</button><button class="btn" id="mtpl">💾 Шаблон модели</button></div>
   <div class="row" id="murlrow" style="display:none"><input type="text" id="murlin" placeholder="https://…/модель.json или картинка"><button class="btn pri" id="murlgo">Загрузить</button></div>
@@ -136,6 +138,7 @@ P.look = async () => { MS = await miku.invoke('models:list'); return `<h2>Мик
   <div class="card"><h3>Размер</h3><div class="row"><label>Размер: <b id="szv">${cfg.size}</b> px<input type="range" min="100" max="220" step="5" data-k="size" value="${cfg.size}"></label></div></div>
   <div class="card"><h3>Поведение</h3><div class="row"><label>Меню по кругу<small>«по клику» — наведение ничего не открывает; ПКМ работает всегда</small><select data-k="menuTrigger"><option value="hover" ${cfg.menuTrigger !== 'click' ? 'selected' : ''}>при наведении (клик — строка ввода)</option><option value="click" ${cfg.menuTrigger === 'click' ? 'selected' : ''}>по клику (ввод — через меню или горячую клавишу)</option></select></label></div>${sw('summonToCursor', 'Появляться у курсора', 'при вызове горячей клавишей')}${sw('alwaysOnTop', 'Поверх всех окон')}${sw('autostart', 'Запускать вместе с системой')}${sw('blip', 'Звук печати реплик')}${sw('idleChat', 'Говорить самой', 'раз в несколько минут')}${sw('monitor', 'Следить за ПК', 'предупреждать про память, диск и батарею')}
   <div class="row"><label>Горячая клавиша вызова<input type="text" id="hk" data-k="hotkey" value="${esc(cfg.hotkey)}" readonly><small>нажми поле и сочетание</small></label></div></div>
+  <div class="card"><h3>Пол маскота</h3><div class="row"><label>Как Мику говорит о себе<small>«мужской» — все реплики и ответы переписываются в мужском роде (сделал, рад, готов). «Авто» берёт пол из файла модели (поле gender).</small><select data-k="mascotGender"><option value="auto" ${cfg.mascotGender !== 'male' && cfg.mascotGender !== 'female' ? 'selected' : ''}>авто (из модели)</option><option value="female" ${cfg.mascotGender === 'female' ? 'selected' : ''}>женский</option><option value="male" ${cfg.mascotGender === 'male' ? 'selected' : ''}>мужской</option></select></label></div></div>
   <div class="card"><h3>Характер</h3><textarea data-k="personality">${esc(cfg.personality)}</textarea></div>`; };
 P.look.after = () => {
   MS.forEach((m, i) => { const h = document.querySelector(`.mth[data-i="${i}"]`); if (h) drawThumb(h, m.thumb); });
@@ -175,15 +178,56 @@ P.agent = async () => {
   return `<h2>Агент и модули</h2><p class="sub">Как умно и как осторожно она работает.</p>
   <div class="card"><h3>Обучение</h3>${sw('learning', 'Учиться на ошибках', 'запоминает, что не сработало, и учитывает в следующий раз')}${sw('learnAI', 'Разбирать ошибки нейросетью', 'отправляет историю шагов провайдеру')}
   <div class="row"><label>Максимум шагов за задачу: <b id="msv">${cfg.maxSteps}</b><input type="range" min="5" max="50" data-k="maxSteps" value="${cfg.maxSteps}"></label></div></div>
-  <div class="card"><h3>Модули-навыки</h3>${ms.map((m) => `<div class="mod"><div><b>${esc(m.title)}</b><small>${esc(m.desc)}</small></div>${m.custom ? `<button class="btn dng" data-rm="${m.id}">Убрать</button>` : ''}<div class="sw"><input type="checkbox" data-mod="${m.id}" ${m.on ? 'checked' : ''}><i></i></div></div>`).join('')}
+  <div class="card"><h3>Модули-движки</h3><p class="sub" style="margin:0 0 6px">Здесь думает настоящая программа, а не нейросеть: Мику только читает позицию с экрана и делает ход.</p>${ms.filter((m) => m.engine).map((m) => `<div class="mod" data-eng="${m.id}"><div><b>${esc(m.title)}</b><small>${esc(m.desc)}</small><div class="pbar" hidden><i></i></div><small class="pt"></small></div>${m.installed && m.on ? `<span class="tag ok">✓ установлен</span><button class="btn dng" data-un="${m.id}">Удалить</button><div class="sw"><input type="checkbox" data-mod="${m.id}" checked><i></i></div>` : m.installed ? `<div class="sw"><input type="checkbox" data-mod="${m.id}"><i></i></div>` : `<button class="btn pri" data-in="${m.id}">Установить</button>`}</div>`).join('')}</div>
+  <div class="card"><h3>Модули-навыки</h3>${ms.filter((m) => !m.engine).map((m) => `<div class="mod"><div><b>${esc(m.title)}</b><small>${esc(m.desc)}</small></div>${m.custom ? `<button class="btn dng" data-rm="${m.id}">Убрать</button>` : ''}<div class="sw"><input type="checkbox" data-mod="${m.id}" ${m.on ? 'checked' : ''}><i></i></div></div>`).join('')}
   <div class="row"><button class="btn pri" id="mimp">Импорт модуля (.json)</button><button class="btn" id="mai">Скопировать промпт для ИИ</button></div></div>`;
 };
 P.agent.after = () => {
   const r = document.querySelector('[data-k=maxSteps]'); r.oninput = () => { $('#msv').textContent = r.value; };
   document.querySelectorAll('[data-mod]').forEach((c) => c.onchange = () => miku.invoke('mod:toggle', c.dataset.mod, c.checked));
+  document.querySelectorAll('[data-in]').forEach((b) => b.onclick = async () => {
+    const id = b.dataset.in, row = b.closest('.mod'); b.disabled = true; b.textContent = 'Установка…';
+    const bar = row.querySelector('.pbar'); bar.hidden = false;
+    const r = await miku.invoke('mod:install', id);
+    if (r.error) { toast(r.error.slice(0, 160)); render(); } else { toast('Модуль установлен'); render(); }
+  });
+  document.querySelectorAll('[data-un]').forEach((b) => b.onclick = async () => { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Точно?'; setTimeout(() => { b.dataset.sure = ''; b.textContent = 'Удалить'; }, 2500); return; } await miku.invoke('mod:uninstall', b.dataset.un); toast('Модуль удалён'); render(); });
   document.querySelectorAll('[data-rm]').forEach((b) => b.onclick = async () => { await miku.invoke('mod:remove', b.dataset.rm); render(); });
   $('#mimp').onclick = async () => { const x = await miku.invoke('mod:import'); if (x.error) toast(x.error); else if (x.ok) { toast('Модуль добавлен'); render(); } };
   $('#mai').onclick = async () => { await miku.invoke('mod:aiprompt'); toast('Скопировано — вставь в любой чат ИИ и допиши тему'); };
+};
+const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
+let CAL = null, calY = new Date().getFullYear(), calM = new Date().getMonth() + 1, calSel = null;
+P.cal = async () => {
+  CAL = await miku.invoke('cal:get'); const t = CAL.today; if (!calSel) calSel = { m: t.m, d: t.d, y: t.y };
+  const first = (new Date(calY, calM - 1, 1).getDay() + 6) % 7, days = new Date(calY, calM, 0).getDate(), cells = [];
+  for (let i = 0; i < first; i++) cells.push('<i></i>');
+  for (let d = 1; d <= days; d++) {
+    const hol = CAL.holidays.some((h) => h.m === calM && h.d === d), ev = CAL.events.some((e) => e.m === calM && e.d === d && (!e.y || e.y === calY));
+    const cls = ['day', hol ? 'hol' : '', ev ? 'ev' : '', t.y === calY && t.m === calM && t.d === d ? 'today' : '', calSel.y === calY && calSel.m === calM && calSel.d === d ? 'sel' : ''].join(' ');
+    cells.push(`<button class="${cls}" data-d="${d}">${d}${hol || ev ? '<u></u>' : ''}</button>`);
+  }
+  const { m, d, y } = calSel, hs = CAL.holidays.filter((h) => h.m === m && h.d === d), es = CAL.events.filter((e) => e.m === m && e.d === d && (!e.y || e.y === y));
+  const kindName = { me: 'мой день рождения', bday: 'день рождения', event: 'событие' };
+  return `<h2>Календарь</h2><p class="sub">Мику поздравляет с праздниками и твоими датами — один раз в день, когда включён компьютер.</p>
+  <div class="card"><div class="calh"><button class="btn" id="cprev">‹</button><b>${MONTHS[calM - 1]} ${calY}</b><button class="btn" id="cnext">›</button></div>
+  <div class="calg"><span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span>Сб</span><span>Вс</span>${cells.join('')}</div></div>
+  <div class="card"><h3>${d} ${MONTHS[m - 1].toLowerCase().replace(/ь$/, 'я').replace(/т$/, 'та').replace(/й$/, 'я')}</h3>
+  ${hs.map((h) => `<div class="item"><span>🎉 <b>${esc(h.name)}</b><br><small>${esc(h.msg)}</small></span></div>`).join('')}
+  ${es.map((e) => `<div class="item"><span>${e.kind === 'event' ? '📌' : '🎂'} <b>${esc(e.title)}</b> <small>${kindName[e.kind] || ''}${e.y ? '' : ' · каждый год'}</small></span><b class="x" data-ev="${e.id}">✕</b></div>`).join('')}
+  ${!hs.length && !es.length ? '<small>В этот день пока ничего нет.</small>' : ''}
+  <div class="row"><input type="text" id="evt" placeholder="Название: «Мой день рождения», «Маша», «Дедлайн»…"><select id="evk" style="max-width:190px"><option value="me">мой день рождения</option><option value="bday">день рождения друга</option><option value="event">событие</option></select></div>
+  <div class="row"><label style="min-width:0;flex:none"><input type="checkbox" id="evy" checked> повторять каждый год</label><button class="btn pri" id="eva">＋ Добавить на этот день</button></div></div>
+  <div class="card"><h3>Скоро</h3>${CAL.upcoming.length ? CAL.upcoming.map((u) => `<div class="item"><span>через ${u.in} дн. — ${esc(u.title)}</span></div>`).join('') : '<small>Ближайшие 60 дней без праздников.</small>'}</div>
+  <div class="card"><h3>Шапки</h3><div class="row"><label>Праздничные шапки на Мику<small>новогодняя с 20 декабря по 8 января, колпак — в твой день рождения</small></label><div class="sw"><input type="checkbox" id="hats" ${CAL.hats ? 'checked' : ''}><i></i></div></div></div>`;
+};
+P.cal.after = () => {
+  document.querySelectorAll('.day').forEach((b) => b.onclick = () => { calSel = { m: calM, d: +b.dataset.d, y: calY }; render(); });
+  $('#cprev').onclick = () => { if (--calM < 1) { calM = 12; calY--; } render(); };
+  $('#cnext').onclick = () => { if (++calM > 12) { calM = 1; calY++; } render(); };
+  document.querySelectorAll('[data-ev]').forEach((x) => x.onclick = async () => { await miku.invoke('cal:remove', x.dataset.ev); render(); });
+  $('#eva').onclick = async () => { const ok = await miku.invoke('cal:add', { title: $('#evt').value, kind: $('#evk').value, m: calSel.m, d: calSel.d, y: $('#evy').checked ? 0 : calSel.y }); if (!ok) return toast('Впиши название'); toast('Добавлено 📅'); render(); };
+  $('#hats').onchange = async (e) => { await miku.invoke('cal:hats', e.target.checked); toast('Сохранено'); };
 };
 P.mem = async () => {
   const m = await miku.invoke('mem:get'), r = await miku.invoke('rel:get');
@@ -191,14 +235,23 @@ P.mem = async () => {
   <div class="card"><h3>Отношение</h3><div class="row"><b style="color:${r.color}">${r.name}</b><span>доверие ${r.trust}% · задач ${r.tasks} · добрых слов ${r.kind}</span><button class="btn" id="rrs">Сбросить</button></div></div>
   <div class="card"><h3>Факты о тебе</h3>${m.facts.length ? m.facts.map((f, i) => `<div class="item"><span>${esc(f)}</span><b class="x" data-f="${i}">✕</b></div>`).join('') : '<small>Пока ничего.</small>'}</div>
   <div class="card"><h3>Заметки</h3><textarea data-k="notes">${esc(cfg.notes)}</textarea></div>
-  <div class="card"><h3>Уроки (${m.lessons.length})</h3>${m.lessons.slice(0, 12).map((l) => `<div class="item"><span>${l.app ? '<small>[' + esc(l.app) + ']</small> ' : ''}${esc(l.text)}</span></div>`).join('') || '<small>Пока нет.</small>'}
-  <div class="row"><button class="btn dng" id="cl">Забыть уроки</button><button class="btn dng" id="ch">Очистить историю</button><button class="btn dng" id="cf">Забыть факты</button></div></div>`;
+  <div class="card"><h3>Уроки (${m.lessons.length})</h3>${m.lessons.slice(-12).reverse().map((l) => `<div class="item"><span>${l.kind === 'user' || l.kind === 'feedback' ? '🎓' : l.kind === 'recipe' ? '✅' : '⚠'} ${l.app && l.app !== '*' ? '<small>[' + esc(l.app) + ']</small> ' : ''}${esc(l.text)}</span></div>`).join('') || '<small>Пока нет.</small>'}
+  <div class="row"><button class="btn dng" id="cl">Забыть уроки</button><button class="btn dng" id="ch">Очистить историю</button><button class="btn dng" id="cf">Забыть факты</button></div></div>
+  <div class="card"><h3>Научить и сохранить</h3><p class="sub" style="margin:0 0 10px">🎓 — правила от тебя, ✅ — пути, что сработали, ⚠ — прошлые ошибки. В чате тоже работает: «научись: …».</p>
+  <div class="row"><input id="tapp" placeholder="Приложение (можно пусто)" style="max-width:220px"><input id="trule" placeholder="Правило: что и как делать"><button class="btn" id="tbtn">🎓 Научить</button></div>
+  <div class="row"><button class="btn" id="lex">Сохранить обучения</button><button class="btn" id="lim">Загрузить обучения</button></div>
+  <div class="row"><button class="btn" id="bex">💾 Сохранить всё в файл</button><button class="btn" id="bim">📂 Восстановить всё</button></div></div>`;
 };
 P.mem.after = () => {
   document.querySelectorAll('[data-f]').forEach((x) => x.onclick = async () => { await miku.invoke('mem:removeFact', +x.dataset.f); render(); });
   $('#cl').onclick = async () => { await miku.invoke('mem:clear', 'lessons'); render(); };
   $('#ch').onclick = async () => { await miku.invoke('mem:clear', 'history'); toast('История очищена'); };
   $('#cf').onclick = async () => { await miku.invoke('mem:clear', 'facts'); render(); };
+  $('#tbtn').onclick = async () => { const r = await miku.invoke('lessons:teach', $('#tapp').value, $('#trule').value); if (r && r.error) return toast(r.error); toast('Запомнила 🎓'); render(); };
+  $('#lex').onclick = async () => { const r = await miku.invoke('lessons:export'); if (r && r.ok) toast('Сохранено: ' + r.count); };
+  $('#lim').onclick = async () => { const r = await miku.invoke('lessons:import'); if (r && r.error) return toast(r.error); if (r && r.ok) { toast('Загружено: ' + r.count); render(); } };
+  $('#bex').onclick = async () => { const keys = confirm('Включить API-ключи в файл? Хранить его нужно в тайне.'); const r = await miku.invoke('backup:export', keys); if (r && r.error) return toast(r.error); if (r && r.ok) toast('Мику сохранена целиком'); };
+  $('#bim').onclick = async () => { const r = await miku.invoke('backup:import'); if (r && r.error) return toast(r.error); if (r && r.ok) { toast('Мику восстановлена'); render(); } };
   $('#rrs').onclick = async () => { await miku.invoke('rel:reset'); render(); relBar(); };
 };
 P.log = async () => {
@@ -211,6 +264,7 @@ P.about = () => `<h2>Горячие клавиши</h2><p class="sub">Всегд
 async function render() {
   const m = $('#main'); const c = await P[tab](); m.innerHTML = `<div class="panel">${c}</div>`; bind(m); P[tab].after && P[tab].after();
 }
+miku.on('mod-progress', (id, text, p) => { const row = document.querySelector(`[data-eng="${id}"]`); if (!row) return; const bar = row.querySelector('.pbar'); bar.hidden = false; bar.firstElementChild.style.width = Math.round((p || 0) * 100) + '%'; row.querySelector('.pt').textContent = text; });
 miku.on('cfg-changed', async () => { cfg = await miku.invoke('cfg:get'); });
 miku.on('model-changed', async () => { cfg = await miku.invoke('cfg:get'); accent(); if (tab === 'look') render(); });
 nav(); await accent(); relBar(); render();

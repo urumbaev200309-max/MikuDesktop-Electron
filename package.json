@@ -1,6 +1,6 @@
 {
   "name": "miku-desktop",
-  "version": "4.2.1",
+  "version": "5.1.0",
   "description": "Мику — умная пиксельная помощница для Windows и Linux",
   "main": "main.js",
   "author": "Miku",
@@ -30,7 +30,8 @@
         "portable",
         "nsis"
       ],
-      "icon": "build/icon.png"
+      "icon": "build/icon.png",
+      "artifactName": "${productName}-${version}-${target}.${ext}"
     },
     "linux": {
       "target": [
@@ -44,6 +45,12 @@
         "dmg"
       ],
       "identity": null
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true
     }
   }
 }

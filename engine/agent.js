@@ -10,6 +10,7 @@ const MOD = process.platform === 'darwin' ? 'cmd' : 'ctrl';
 const GUI = new Set(['click', 'double_click', 'triple_click', 'right_click', 'middle_click', 'move', 'drag', 'hold', 'type', 'type_into', 'type_keys', 'key', 'keys', 'scroll', 'draw']);
 const CHANGE_ACTIONS = new Set(['click', 'double_click', 'triple_click', 'right_click', 'type', 'type_into', 'type_keys', 'key', 'keys', 'drag', 'scroll', 'draw', 'open_url', 'open_app']);
 const NEGATIVE = /^\s*(нет[,.! ]|не так|неправильно|не то|ты ошиб|опять не|не работает|так не надо)/i;
+const NOHATCH = /без\s+(штрих|заштрих)|не\s+(штрихуй|заштриховывай|используй\s+штрих)/i;
 const clip = (s, n) => String(s == null ? '' : s).slice(0, n);
 
 function sigDiff(a, b) {
@@ -21,7 +22,7 @@ function describe(st) {
   const m = { click: 'нажимаю', double_click: 'двойной клик', triple_click: 'тройной клик', middle_click: 'средняя кнопка', move: 'навожу курсор', type_into: 'пишу в поле', type_keys: 'печатаю по буквам', keys: 'жму сочетания', draw: 'рисую', art: 'рисую картину', screen_info: 'смотрю экраны', right_click: 'правый клик', drag: 'перетаскиваю', hold: 'удерживаю', type: 'печатаю', key: 'жму клавиши', scroll: 'прокручиваю', zoom: 'смотрю ближе',
     open_app: 'открываю приложение', open_url: 'открываю ссылку', run_command: 'команда', wait: 'жду',
     fs_list: 'смотрю папку', fs_read: 'читаю файл', fs_search: 'ищу файл', fs_write: 'пишу файл', fs_move: 'переношу файл', fs_copy: 'копирую', fs_delete: 'в корзину', win_list: 'смотрю окна', win_focus: 'переключаю окно',
-    web_search: 'ищу в интернете', web_get: 'читаю страницу', volume: 'громкость', sys_info: 'смотрю систему', proc_list: 'смотрю процессы', proc_kill: 'закрываю процесс', remind: 'ставлю напоминание', clip_read: 'смотрю буфер', clip_write: 'кладу в буфер', notify: 'уведомляю', lock: 'блокирую экран' };
+    web_search: 'ищу в интернете', web_get: 'читаю страницу', volume: 'громкость', sys_info: 'смотрю систему', proc_list: 'смотрю процессы', proc_kill: 'закрываю процесс', remind: 'ставлю напоминание', engine: 'считаю движком', clip_read: 'смотрю буфер', clip_write: 'кладу в буфер', notify: 'уведомляю', lock: 'блокирую экран' };
   return `${m[st.action] || st.action}${st.text || st.target ? ': ' + clip(st.text || st.target, 60) : ''}`;
 }
 
@@ -49,6 +50,7 @@ class Agent {
     const { control, perms } = this.d;
     let art; try { art = JSON.parse(step.content || '{}'); } catch (_) { art = /<svg/i.test(step.content || '') ? { svg: step.content } : {}; }
     if (typeof art === 'string' && /<svg/i.test(art)) art = { svg: art };
+    if (NOHATCH.test(this.goal || '')) art.nohatch = true;
     if (!art.svg && !(art.strokes && art.strokes.length) && !art.image) return { ok: false, out: 'draw: нет данных — нужен svg, strokes или image в content' };
     const a = P(step.x, step.y), b = P(step.x2, step.y2), marks = [[step.x, step.y], [step.x2, step.y2]];
     if (b.x - a.x < 40 || b.y - a.y < 40) return { ok: false, out: 'draw: укажи прямоугольник холста x,y (левый верх) и x2,y2 (правый низ) на скриншоте', marks };
@@ -90,8 +92,9 @@ class Agent {
     store.addHistory('Вы', goal);
     rel.update(store, goal);
     await this.feedbackIfNegative(goal);
+    this.goal = goal; this.d.emote && this.d.emote('begin');
     this.d.status('thinking', '');
-    const steps = []; let marks = []; let app = ''; let approved = !s.planFirst; let view = null;
+    const steps = []; let marks = []; let app = ''; let approved = !s.planFirst; let view = null; let outcome = 0; let noSight = 0;
     const sees = (!perms || perms.mode('screen') !== 'deny') && prov.vision;
     const blank = { b64: null, sig: new Uint8Array(0), width: 1, height: 1, ox: 0, oy: 0, title: '', ui: [] };
     try {
@@ -104,13 +107,13 @@ class Agent {
         const step = await brain.decide({
           settings: s, goal, imageB64: shot.b64, zoomed: !!view, steps, history: store.recentHistory(10).slice(0, -1), facts: store.d.facts,
           lessons: s.learning ? store.relevantLessons(goal, app) : '', modules: mods.activePrompt(store),
-          relation: { trust: r.trust, name: rel.state(store).name }, personality: s.personality, ui, env: this.d.env(app), signal
+          relation: { trust: r.trust, name: rel.state(store).name }, personality: this.d.persona ? this.d.persona() : s.personality, ui, env: this.d.env(app), signal
         });
         if (signal.aborted) break;
         if (step.remember) store.addFact(step.remember);
         if (step.reply) { this.d.say(step.reply, step.emotion); store.addHistory('Мику', step.reply); }
         else if (step.emotion) this.d.say('', step.emotion);
-        if (step.action === 'done' || step.action === 'ask') break;
+        if (step.action === 'done' || step.action === 'ask') { if (step.action === 'done') outcome = 1; break; }
 
         const isTool = Tools.isTool(step.action), isGui = GUI.has(step.action);
         const acting = isTool || isGui || ['open_app', 'open_url', 'run_command'].includes(step.action);
@@ -132,7 +135,7 @@ class Agent {
         if (perms && !isTool) {
           let allowed = true;
           if (isGui) {
-            if (!sees) { this.d.say('Без зрения мышью целиться не буду — давай через инструменты и горячие клавиши.', 'neutral'); break; }
+            if (!sees) { if (++noSight > 2) { this.d.say('Моя модель не видит экран, поэтому мышью управлять не могу. Выбери модель со зрением (Gemini, Claude, GPT-4o) в настройках — или проси через команды и горячие клавиши.', 'neutral'); break; } steps.push({ action: step.action, target: '', ok: false, changed: true, failed: true, out: 'экрана не видно: используй инструменты и key' }); continue; }
             allowed = (await perms.check('control', 'управлять мышью и клавиатурой')) && (await perms.checkWindow(shot.title));
           } else if (step.action === 'open_app' || step.action === 'open_url') allowed = await perms.check('apps', describe(step));
           else if (step.action === 'run_command') allowed = await perms.check('shell', `Команда терминала:\n${clip(step.text, 200)}`);
@@ -203,13 +206,14 @@ class Agent {
         steps.push({ action: step.action, target: step.target || clip(step.text, 30), ok, changed, failed, at: [step.x, step.y] });
         if (failed && ok) this.d.say('Экран не изменился — присмотрюсь внимательнее.', 'think');
         const last3 = steps.slice(-3);
-        if (last3.length === 3 && last3.every(x => x.failed && x.action === step.action)) { this.d.say(this.d.line('fail'), 'sad'); break; }
+        if (last3.length === 3 && last3.every(x => x.failed && x.action === step.action)) { outcome = -1; this.d.say(this.d.line('fail'), 'sad'); break; }
         this.d.status('thinking', '');
       }
     } catch (e) {
-      if (!signal.aborted) this.d.say(this.d.line('fail'), 'sad');
+      if (!signal.aborted) { outcome = -1; this.d.say(this.d.line('fail'), 'sad'); }
     } finally {
       this.running = false; this.d.status('idle', '');
+      if (!signal.aborted && steps.length && outcome && this.d.emote) this.d.emote(outcome > 0 ? 'success' : 'fail');
       if (!signal.aborted && s.learning && steps.length) {
         store.analyzeRun(goal, app, steps);
         const bad = steps.filter(x => x.failed);

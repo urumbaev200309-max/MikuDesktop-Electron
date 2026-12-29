@@ -102,9 +102,76 @@ const base = { thought: '', action: 'done', reply: '', emotion: '', x: 0, y: 0, 
     assert(lib.validateVoice({ format: 'miku-voice', mode: 'http', http: { url: 'http://evil.com' } }));
     assert(lib.validateModel({ format: 'miku-model', frames: { idle: ['x'] } }) === null && lib.validateModel({ format: 'miku-model', frames: {} }));
   });
+  await T('движки: решатели (крестики-нолики, 4 в ряд, судоку) и разбор FEN', () => {
+    const E = require('../engine/engines');
+    assert(/строка 3, столбец 3/.test(E.tictactoe('X.O.X....|O')));                                  // O должен блокировать диагональ X
+    assert(/строка 1, столбец 3/.test(E.tictactoe('XX.OO....|X')));                                   // X выигрывает сам
+    assert(/столбец 6.*блок/.test(E.connect4('....... ....... ....... ....... ..R.... .RYYY..|R')));   // блок тройки соперника
+    assert(/победа/.test(E.connect4('....... ....... ....... .R..... .R..... .R..YY.|R')));           // выигрыш в 1 ход
+    const s = E.sudoku('530070000600195000098000060800060003400803001700020006060000280000419005000080079');
+    assert(s.includes('534678912') && s.includes('345286179'));
+    assert(/ОШИБКА/.test(E.sudoku('123')) && /ОШИБКА/.test(E.tictactoe('XO')));
+    assert(E.normalizeFen('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR').fen.endsWith('w - - 0 1'));
+    assert(E.normalizeFen('8/8/8/8/8/8/8/8').error && E.normalizeFen('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBN').error);
+    const c = E.squareCenter('e2', [0, 0, 800, 800], false), f = E.squareCenter('e2', [0, 0, 800, 800], true);
+    assert(c.x === 450 && c.y === 650 && f.x === 350 && f.y === 150);
+  });
+  await T('движки: Stockfish по UCI (если установлен в системе или MIKU_STOCKFISH)', async () => {
+    const E = require('../engine/engines'), sf = new E.Stockfish(tmp());
+    if (!sf.installed()) { console.log('     (Stockfish не найден — пропуск; он ставится кнопкой в настройках)'); return; }
+    const r = await sf.analyze('r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4', 800); sf.shutdown();
+    assert.strictEqual(r.best, 'h5f7');
+  });
+  await T('движки: установка Stockfish из архива, выбор сборки под систему', async () => {
+    const E = require('../engine/engines'); assert(E.candidates('win32', 'x64')[0].endsWith('.zip') && E.candidates('darwin', 'arm64')[0].includes('m1') && E.candidates('linux', 'arm64')[0].includes('armv8'));
+    const sf = new E.Stockfish(tmp()), seen = [], env = { P: process.env.PATH, S: process.env.MIKU_STOCKFISH };
+    process.env.PATH = ''; delete process.env.MIKU_STOCKFISH;   // чтобы системный Stockfish не мешал проверке
+    try { const r = await sf.install(t => seen.push(t), async () => ({ ok: false, status: 404, headers: { get: () => '1' } })); assert(r.error && /404/.test(r.error) && !sf.installed()); }
+    finally { process.env.PATH = env.P; if (env.S) process.env.MIKU_STOCKFISH = env.S; }
+  });
+  await T('модули: движки подключаются только когда установлены и включены; агент вызывает engine', async () => {
+    const E = require('../engine/engines'), store = new Store(tmp());
+    assert(mods.all(store).some(m => m.engine && m.id === 'chess') && !mods.isOn(store, 'boardgames'));
+    const en = new E.Engines({ dir: tmp(), store, mods });
+    assert(/не установлен/.test((await en.run({ target: 'sudoku', text: '0'.repeat(81) })).out));
+    mods.setOn(store, 'boardgames', true);
+    assert(/РЕШЕНИЕ/.test((await en.run({ target: 'sudoku', text: '0'.repeat(81) })).out));
+    assert(/неизвестный/.test((await en.run({ target: 'go', text: '' })).out));
+    assert(!mods.activePrompt(store).includes('ШАХМАТЫ'));
+    mods.setOn(store, 'chess', true); mods.hooks.installed = id => id !== 'chess'; assert(!mods.activePrompt(store).includes('ШАХМАТЫ'));
+    mods.hooks.installed = () => true; assert(mods.activePrompt(store).includes('ШАХМАТЫ') && mods.activePrompt(store).includes('НАСТОЛЬНЫЕ ИГРЫ'));
+    const tl = new Tools({ perms: { check: async () => { throw new Error('engine не должен спрашивать права'); }, audit() {}, safePath: p => p }, control: {}, store, engines: en });
+    const r = await tl.execute({ action: 'engine', target: 'tictactoe', text: 'X.O.X....|O' }); assert(r.ok && /столбец 3/.test(r.out));
+  });
+  await T('календарь: праздники, свои даты, поздравление раз в день, шапки', () => {
+    const C = require('../engine/calendar'), st = { d: {}, save() {} };
+    const ny = new Date(2027, 0, 1); let g = C.dueGreeting(st, ny); assert(g && /Новым годом/.test(g.text));
+    C.markGreeted(st, g.key); assert.strictEqual(C.dueGreeting(st, ny), null);
+    assert.strictEqual(C.hatKind(st, new Date(2026, 11, 25)), 'newyear'); assert.strictEqual(C.hatKind(st, new Date(2026, 5, 10)), null);
+    assert(C.add(st, { title: 'Мой ДР', kind: 'me', m: 6, d: 10 }) && !C.add(st, { title: '', m: 6, d: 10 }) && !C.add(st, { title: 'x', m: 13, d: 1 }));
+    assert.strictEqual(C.hatKind(st, new Date(2026, 5, 10)), 'party'); assert(/днём рождения/.test(C.dueGreeting(st, new Date(2026, 5, 10)).text));
+    C.setHats(st, false); assert.strictEqual(C.hatKind(st, new Date(2026, 5, 10)), null);
+    assert(C.upcoming(st, new Date(2026, 5, 8), 5, 2).some(u => u.title === 'Мой ДР' && u.in === 2));
+    C.remove(st, st.d.calendar.events[0].id); assert.strictEqual(st.d.calendar.events.length, 0);
+  });
+  await T('пол маскота: мужской род для реплик и личности', () => {
+    const G = require('../engine/gender');
+    assert.strictEqual(G.fix('Я сделала это! Я рада, что нашла файл. Пошла и остановилась.'), 'Я сделал это! Я рад, что нашёл файл. Пошёл и остановился.');
+    assert.strictEqual(G.fix('Школа была рядом'), 'Школа была рядом');
+    assert(G.isMale({ mascotGender: 'auto' }, 'male') && !G.isMale({ mascotGender: 'female' }, 'male') && G.isMale({ mascotGender: 'male' }, undefined) && !G.isMale({ mascotGender: 'auto' }, undefined));
+    assert(/мужском роде/.test(G.persona({ mascotGender: 'male', personality: G.DEFAULT_PERSONA }, null, 'Мику')) && !/мужском роде/.test(G.persona({ mascotGender: 'female', personality: 'x' })));
+  });
   await T('печать: Windows-набор экранирует спецсимволы, буфер не возвращается раньше времени', async () => {
     const cb = { v: 'старое', read() { return this.v; }, write(t) { this.v = t; } }, seen = [];
     const c = new Control({ platform: 'linux', clipboard: cb }); c.key = async k => { seen.push([k, cb.v]); return 'ok'; };
     const t0 = Date.now(); await c.typeText('привет'); assert(seen[0][0] === 'ctrl+v' && seen[0][1] === 'привет' && cb.v === 'старое' && Date.now() - t0 >= 450);
+  });
+  await T('иконка приложения: цвет и маскот зависят от модели', () => {
+    const A = require('../engine/appicon');
+    const mk = (r, g, b) => { const d = Buffer.alloc(16 * 16 * 4); for (let i = 0; i < 256; i++) { d[i * 4] = r; d[i * 4 + 1] = g; d[i * 4 + 2] = b; d[i * 4 + 3] = 255; } return { w: 16, h: 16, data: d }; };
+    const a = A.render(64, { sprite: mk(40, 230, 210) }), b = A.render(64, { sprite: mk(230, 40, 60) });
+    assert.strictEqual(a.length, 64 * 64 * 4); assert(!a.equals(b));
+    const p = A.png(a, 64, 64); assert.strictEqual(p.slice(1, 4).toString(), 'PNG');
+    assert(A.render(32, {}).length === 32 * 32 * 4);
   });
 })();

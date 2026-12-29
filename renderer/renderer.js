@@ -4,6 +4,12 @@ const stage = $('#stage'), mascot = $('#mascot'), bubble = $('#bubble'), bar = $
 const NS = 'http://www.w3.org/2000/svg';
 let cfg = await miku.invoke('cfg:get');
 const now = () => performance.now();
+const stopBtn = document.createElement('button');
+stopBtn.textContent = '■';
+stopBtn.title = 'Остановить';
+Object.assign(stopBtn.style, { position: 'fixed', left: '10px', top: '44px', width: '46px', height: '46px', borderRadius: '50%', border: '0', background: 'rgba(229,57,53,.88)', color: '#fff', fontSize: '20px', cursor: 'pointer', display: 'none', zIndex: '99' });
+stopBtn.addEventListener('click', () => miku.invoke('ai:stop'));
+document.body.appendChild(stopBtn);
 
 // ───────────── анимации ─────────────
 const B = {
@@ -26,20 +32,56 @@ const B = {
   angry: { f: [['angry', 300]], m: { swayX: 3, rotate: 2, rotateHz: 8 } },
   look: { f: [['look_l', 700], ['look_r', 700]], m: { bobY: 1, bobHz: .5 } },
   held: { f: [['held', 300]], m: { rotate: 6, rotateHz: 2 } },
-  walk: { f: [['walk1', 140], ['walk2', 140], ['walk3', 140], ['walk4', 140]], m: { bobY: 4, bobHz: 3.5 } }
+  walk: { f: [['walk1', 140], ['walk2', 140], ['walk3', 140], ['walk4', 140]], m: { bobY: 4, bobHz: 3.5 } },
+  excited: { f: [['excited', 160], ['happy2', 140], ['excited', 160], ['cheer2', 140]], m: { hop: 16, hopHz: 3, rotate: 5, rotateHz: 1.5 } },
+  proud: { f: [['proud', 600], ['happy', 500]], m: { bobY: 3, bobHz: .9 } },
+  sleepy: { f: [['sleepy', 700], ['yawn', 1000], ['sleepy', 600]], m: { rotate: 4, rotateHz: .4, bobY: 2, bobHz: .4 } },
+  confused: { f: [['confused', 450], ['think2', 450]], m: { rotate: 6, rotateHz: 1.4, swayX: 2 } },
+  scared: { f: [['scared', 90], ['surprised', 90]], m: { shakeX: 2.5, shakeHz: 14, squash: .03, hopHz: 1 } },
+  annoyed: { f: [['annoyed', 300], ['angry', 200]], m: { shakeX: 1.5, shakeHz: 7 } },
+  dizzy: { f: [['dizzy', 220], ['surprised2', 220]], m: { rotate: 14, rotateHz: 2.2, swayX: 5 } },
+  bored: { f: [['bored', 900], ['look_l', 600], ['bored', 900], ['look_r', 600]], m: { rotate: 3, rotateHz: .3 } },
+  nod: { f: [['idle', 140], ['happy', 160]], m: { bobY: 3, bobHz: 1.7 } },
+  shake_no: { f: [['idle', 100], ['annoyed', 120]], m: { shakeX: 5, shakeHz: 4.5, rotate: 7, rotateHz: 4.5 } },
+  spin: { f: [['surprised', 350], ['happy2', 350]], m: { hop: 14, hopHz: 1.4, flipHz: 1.43 } },
+  bow: { f: [['shy', 400], ['idle', 300]], m: { rotate: 12, rotateHz: .7 } },
+  clap: { f: [['happy', 140], ['happy2', 140]], m: { hop: 3, hopHz: 3.5, squash: .05 } },
+  giggle: { f: [['giggle', 120], ['laugh2', 120]], m: { bobY: 2.5, bobHz: 6, rotate: 2.5, rotateHz: 8 } },
+  cry: { f: [['cry', 400], ['sad2', 400]], m: { shakeX: .8, shakeHz: 8, bobY: 1, bobHz: .5 } },
+  hug: { f: [['hug', 500], ['love2', 400]], m: { squash: .05, bobHz: .7, bobY: 2 } },
+  stretch: { f: [['idle', 200], ['yawn', 700], ['happy', 250]], m: { squash: -.1, bobHz: .87 } },
+  peek: { f: [['look_l', 500], ['look_r', 500], ['surprised', 300]], m: { swayX: 3, rotate: 3, rotateHz: .8 } },
+  sigh: { f: [['sad', 500], ['sad2', 500], ['idle', 250]], m: { bobY: 2.5, bobHz: .8 } },
+  wiggle: { f: [['happy', 120], ['happy2', 120]], m: { rotate: 8, rotateHz: 6, swayX: 3 } },
+  poke: { f: [['surprised', 120], ['idle', 160]], m: { squash: .12, hopHz: 3.5 } }
 };
-const SEC = { happy: 2600, sad: 2600, angry: 2200, surprised: 1800, love: 2600, laugh: 2600, shy: 2000, wink: 1200, sparkle: 1400, cheer: 2400 };
+const SEC = { happy: 2600, sad: 2600, angry: 2200, surprised: 1800, love: 2600, laugh: 2600, shy: 2000, wink: 1200, sparkle: 1400, cheer: 2400, excited: 2400, proud: 2200, sleepy: 2300, confused: 1800, scared: 1600, annoyed: 1500, dizzy: 1800, bored: 2400, nod: 800, shake_no: 800, spin: 700, bow: 900, clap: 1600, giggle: 1100, cry: 2600, hug: 1500, stretch: 1300, peek: 1600, sigh: 1500, wiggle: 900, poke: 400, dance: 2400, wave: 1800 };
 let pack = null; // своя модель
 const cache = {};
-function src(name) {
-  if (pack) return pack.frames[name] || pack.frames.idle;
-  return 'assets/miku_' + name + '.png';
+const BUILTIN = new Set(["angry", "blink", "cheer1", "cheer2", "dance1", "dance2", "dance3", "dance4", "happy", "happy2", "held", "idle", "idle2", "idle3", "idle4", "laugh1", "laugh2", "look_l", "look_r", "love1", "love2", "sad", "sad2", "shy", "sleep", "sleep2", "sleep3", "sparkle", "surprised", "surprised2", "talk1", "talk2", "talk3", "think1", "think2", "think3", "walk1", "walk2", "walk3", "walk4", "wave1", "wave2", "wave3", "wink", "yawn"]);
+const FALL = {
+  happy2: 'happy', laugh1: 'happy', laugh2: 'happy', cheer1: 'happy', cheer2: 'happy2', love2: 'love1', sad2: 'sad', sleep2: 'sleep', sleep3: 'sleep2',
+  surprised2: 'surprised', think2: 'think1', think3: 'think2', talk2: 'talk1', talk3: 'talk1', walk2: 'walk1', walk3: 'walk1', walk4: 'walk2',
+  idle2: 'idle', idle3: 'idle', idle4: 'idle', wave2: 'wave1', wave3: 'wave1', wave1: 'happy', dance2: 'dance1', dance3: 'dance1', dance4: 'dance2', dance1: 'happy',
+  sparkle: 'happy', wink: 'happy', shy: 'idle', angry: 'idle', yawn: 'sleep', blink: 'idle', held: 'surprised', look_l: 'idle', look_r: 'idle',
+  excited: 'happy', proud: 'happy', scared: 'surprised', confused: 'think1', annoyed: 'angry', dizzy: 'surprised2', bored: 'sleep', cry: 'sad',
+  giggle: 'laugh1', hug: 'love1', sleepy: 'yawn', sigh: 'sad'
+};
+function resolveFrame(name) {
+  const has = pack ? (n) => !!pack.frames[n] : (n) => BUILTIN.has(n);
+  let k = name, n = 0;
+  while (!has(k) && n++ < 8) k = FALL[k] || 'idle';
+  return has(k) ? k : 'idle';
 }
+function src(name) { const k = resolveFrame(name); return pack ? pack.frames[k] : 'assets/miku_' + k + '.png'; }
 function preload() { Object.values(B).forEach((a) => a.f.forEach(([n]) => { const u = src(n); if (!cache[u]) { const i = new Image(); i.src = u; cache[u] = i; } })); }
 function getAnim(id) {
-  if (pack && pack.anims[id]) { const a = pack.anims[id]; return { f: (a.frames || [['idle', 1000]]).map(([n, ms]) => [n, ms]), sp: a.speed || 1, m: a.motion || {} }; }
-  const b = B[id] || B.idle;
-  if (pack) return { f: [['idle', 1000]], sp: 1, m: b.m };
+  const al = pack && pack.aliases ? pack.aliases[id] : null;
+  if (pack) {
+    const a = pack.anims[id] || (al && pack.anims[al]);
+    if (a) return { f: (a.frames || [['idle', 1000]]).map(([n, ms]) => [n, ms]), sp: a.speed || 1, m: a.motion || {} };
+  }
+  const b = B[al] || B[id] || B.idle;
   return { f: b.f, sp: 1, m: b.m };
 }
 
@@ -47,7 +89,34 @@ let thinking = false, talking = false, sleeping = false, dragging = false;
 let tmpId = null, tmpUntil = 0, blinkUntil = 0, lastAct = now();
 function baseId() { return sleeping ? 'sleep' : dragging ? 'held' : thinking ? 'think' : talking ? 'talk' : 'idle'; }
 function playFun(id, ms) { tmpId = id; tmpUntil = now() + ms; }
-let curId = '', anim = null, t0 = 0, curSrc = '';
+// ───────────── праздничные шапки (из телефонной версии) ─────────────
+const HAT_ART = {
+  newyear: ['..........WW..', '.........WWWW.', '........RRWWW.', '.......RRRRR..', '......RRRRRR..', '.....RRRRRDR..', '....RRRRRRR...', '..WWWWWWWWWW..', '..WWWWWWWWWW..'],
+  party: ['....YY....', '....YY....', '...PPPP...', '...PPPP...', '..CCCCCC..', '..CCCCCC..', '.PPPPPPPP.', '.PPPPPPPP.', 'CCCCCCCCCC', 'CCCCCCCCCC']
+};
+const HAT_PAL = { R: '#D8343A', D: '#A8242C', W: '#FFFFFF', Y: '#FFD54F', P: '#FF4D8D', C: '#29C4E6' };
+const hatURLs = {}, geoms = new Map();
+function hatURL(kind) {
+  if (hatURLs[kind]) return hatURLs[kind];
+  const rows = HAT_ART[kind], c = document.createElement('canvas'); c.width = rows[0].length; c.height = rows.length; const g = c.getContext('2d');
+  rows.forEach((r, y) => [...r].forEach((ch, x) => { if (HAT_PAL[ch]) { g.fillStyle = HAT_PAL[ch]; g.fillRect(x, y, 1, 1); } }));
+  return (hatURLs[kind] = c.toDataURL());
+}
+let hatKind = null, curSrc = '';
+const hatEl = document.createElement('div'); hatEl.id = 'hat'; const hatImg = document.createElement('img'); hatEl.appendChild(hatImg); stage.appendChild(hatEl);
+async function updateHat() {
+  if (!hatKind) { hatEl.style.display = 'none'; return; }
+  const u = curSrc; if (!u) return;
+  let g = geoms.get(u); if (g === undefined) { try { g = await miku.invoke('hat:geom', u); } catch (_) { g = null; } geoms.set(u, g); if (geoms.size > 200) geoms.clear(); }
+  if (u !== curSrc || !hatKind) return;
+  if (!g) { hatEl.style.display = 'none'; return; }
+  const S = SIZE(), kx = S / g.w, ky = S / g.h, bw = g.maxX - g.minX + 1, art = HAT_ART[hatKind];
+  const hw = Math.max(12, bw * (hatKind === 'party' ? 0.30 : 0.44)), hh = hw * art.length / art[0].length;
+  const left = g.cx - hw / 2 + hw * 0.04, top = Math.max(0, g.headY - hh + hh * 0.24);
+  hatImg.src = hatURL(hatKind); Object.assign(hatImg.style, { left: left * kx + 'px', top: top * ky + 'px', width: hw * kx + 'px', height: hh * ky + 'px' });
+  hatEl.style.display = 'block';
+}
+let curId = '', anim = null, t0 = 0;
 function frame(ts) {
   const t = now();
   const id = (tmpId && t < tmpUntil) ? tmpId : baseId();
@@ -57,13 +126,14 @@ function frame(ts) {
   for (const [n, ms] of anim.f) { if (e < ms) { name = n; break; } e -= ms; }
   if (id === 'idle' && t < blinkUntil) name = 'blink';
   const u = src(name);
-  if (u !== curSrc) { curSrc = u; mascot.src = u; }
+  if (u !== curSrc) { curSrc = u; mascot.src = u; updateHat(); }
   const s = (t - t0) / 1000, m = anim.m, TAU = Math.PI * 2;
   const ty = -(m.bobY || 0) * Math.sin(TAU * (m.bobHz || 0) * s) - (m.hop || 0) * Math.abs(Math.sin(Math.PI * (m.hopHz || 0) * s));
-  const tx = (m.swayX || 0) * Math.sin(TAU * (m.rotateHz || .5) * s);
+  const tx = (m.swayX || 0) * Math.sin(TAU * (m.rotateHz || .5) * s) + (m.shakeX || 0) * Math.sin(TAU * (m.shakeHz || 8) * s), fx = m.flipHz ? Math.cos(TAU * m.flipHz * s) : 1;
   const rot = (m.rotate || 0) * Math.sin(TAU * (m.rotateHz || 0) * s) + (m.tilt || 0);
   const sq = (m.squash || 0) * Math.sin(TAU * (m.hopHz || m.bobHz || 1) * s);
-  mascot.style.transform = `translate(${tx}px,${ty}px) rotate(${rot}deg) scale(${1 - sq},${1 + sq})`;
+  mascot.style.transform = `translate(${tx}px,${ty}px) rotate(${rot}deg) scale(${(1 - sq) * fx},${1 + sq})`;
+  if (hatKind) hatEl.style.transform = mascot.style.transform;
   requestAnimationFrame(frame);
 }
 async function loadPack() {
@@ -75,7 +145,7 @@ async function loadPack() {
   curSrc = ''; curId = ''; preload(); applyTheme();
 }
 function buildPack(j) {
-  const scale = Math.max(1, Math.min(16, j.scale || 8)), frames = {}, count = {};
+  const scale = Math.max(1, Math.min(64, j.scale || 8)), frames = {}, count = {};
   for (const [n, v] of Object.entries(j.frames || {})) {
     if (Array.isArray(v)) {
       const c = document.createElement('canvas'); c.width = v[0].length * scale; c.height = v.length * scale;
@@ -90,7 +160,7 @@ function buildPack(j) {
   }
   if (!frames.idle) throw new Error('no idle');
   const top = Object.entries(count).sort((a, b) => b[1] - a[1])[0];
-  return { name: j.name, frames, anims: j.animations || {}, accent: top ? j.palette[top[0]].slice(0, 7) : null, theme: j.theme || null };
+  return { name: j.name, frames, anims: j.animations || {}, aliases: j.aliases || {}, accent: top ? j.palette[top[0]].slice(0, 7) : null, theme: j.theme || null };
 }
 function hexHsl(h) {
   const r = parseInt(h.slice(1, 3), 16) / 255, g = parseInt(h.slice(3, 5), 16) / 255, b = parseInt(h.slice(5, 7), 16) / 255;
@@ -141,7 +211,7 @@ const boxOf = (el, p = 4) => { const r = el.getBoundingClientRect(); return { x:
 function sendShape() {
   if (cfg.shapeMode !== 'shape') return;
   const m = SIZE() / 2 + 8, rs = [{ x: cx - m, y: cy - m, width: 2 * m, height: 2 * m }];
-  if (bubbleOn) rs.push(boxOf(bubble)); if (inputOpen) rs.push(boxOf(bar));
+  if (bubbleOn) rs.push(boxOf(bubble)); if (inputOpen) rs.push(boxOf(bar)); if (thinking) rs.push(boxOf(stopBtn));
   if (ringOpen || ringClosing) { const R = ROUT() + 26; rs.push({ x: cx - R, y: cy - R, width: 2 * R, height: 2 * R, round: true }); }
   miku.send('shape:set', rs);
 }
@@ -242,19 +312,38 @@ mascot.addEventListener('pointerleave', cancelHover);
 
 // ───────────── перетаскивание / клик ─────────────
 let down = null;
-mascot.addEventListener('pointerdown', (e) => { if (e.button !== 0) return; mascot.setPointerCapture(e.pointerId); down = { sx: e.clientX, sy: e.clientY, ox: cx, oy: cy, moved: false }; miku.send('win:lock', true); });
+let pressT = null, pressed = false, velX = 0, lastX = 0, tapBurst = 0, tapAt = 0;
+mascot.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  mascot.setPointerCapture(e.pointerId);
+  down = { sx: e.clientX, sy: e.clientY, ox: cx, oy: cy, moved: false };
+  miku.send('win:lock', true);
+  pressed = false; velX = 0; lastX = e.clientX;
+  clearTimeout(pressT);
+  pressT = setTimeout(() => { if (down && !down.moved) { pressed = true; emoteLine('hug'); } }, 650);
+});
 mascot.addEventListener('pointermove', (e) => {
   if (!down) return;
   const dx = e.clientX - down.sx, dy = e.clientY - down.sy;
-  if (!down.moved && Math.hypot(dx, dy) > 4) { down.moved = true; dragging = dragging2 = true; cancelHover(); closeRing(true); hideBubble(); closeInput(true); stage.classList.add('dragging'); restore = null; }
+  velX = velX * .6 + (e.clientX - lastX) * .4; lastX = e.clientX;
+  if (!down.moved && Math.hypot(dx, dy) > 4) { down.moved = true; clearTimeout(pressT); dragging = dragging2 = true; cancelHover(); closeRing(true); hideBubble(); closeInput(true); stage.classList.add('dragging'); restore = null; }
   if (down.moved) { cx = down.ox + dx; cy = down.oy + dy; clampMascot(); place(); }
 });
 mascot.addEventListener('pointerup', () => {
-  const d = down; down = null; if (!d) return;
+  const d = down; down = null; clearTimeout(pressT); if (!d) return;
   miku.send('win:lock', false);
-  if (d.moved) { dragging = dragging2 = false; stage.classList.remove('dragging'); armed = false; miku.invoke('cfg:save', { pos: { x: Math.round(cx), y: Math.round(cy) } }); place(); }
-  else if (hoverMode()) { closeRing(true); armed = false; if (inputOpen) { closeInput(); hideBubble(); } else openInput('ask'); }
-  else if (ringOpen) { closeRing(); armed = false; }                 // режим «по клику»: клик открывает/закрывает меню
+  if (pressed) { pressed = false; return; }
+  if (d.moved) {
+    dragging = dragging2 = false; stage.classList.remove('dragging'); armed = false;
+    miku.invoke('cfg:save', { pos: { x: Math.round(cx), y: Math.round(cy) } }); place();
+    if (Math.abs(velX) > 18) emoteLine('fling');
+    return;
+  }
+  const t = now(); tapBurst = t - tapAt < 1100 ? tapBurst + 1 : 1; tapAt = t;
+  if (tapBurst >= 3) { if (tapBurst === 3) emoteLine('annoyed'); else if (tapBurst === 5) emoteLine('dizzy'); else if (tapBurst === 8) emoteLine('angry'); return; }
+  playFun(Math.random() < .5 ? 'happy' : 'poke', 600);
+  if (hoverMode()) { closeRing(true); armed = false; if (inputOpen) { closeInput(); hideBubble(); } else openInput('ask'); }
+  else if (ringOpen) { closeRing(); armed = false; }
   else if (inputOpen) { closeInput(); hideBubble(); }
   else openRing();
 });
@@ -272,7 +361,8 @@ function blip(freq = 520 + Math.random() * 240, vol = .03) {
     o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime + .05);
   } catch {}
 }
-function emote(e) { if (e && e !== 'neutral' && e !== 'think') playFun(B[e] ? e : 'happy', SEC[e] || 2000); }
+const EMAP = { joy: 'happy', embarrassed: 'shy' };
+function emote(e) { e = EMAP[e] || e; if (e && e !== 'neutral' && e !== 'think') playFun(B[e] ? e : 'happy', SEC[e] || 2400); }
 function say(text, emo) {
   wake(); emote(emo); if (!text) return;
   clearInterval(typeT); clearTimeout(hideT);
@@ -291,9 +381,33 @@ function hideBubble() {
 }
 bubble.addEventListener('click', hideBubble);
 miku.on('say', (t, e) => say(t, e));
+miku.on('hat', (k) => { hatKind = k || null; updateHat(); });
+const EM = {
+  annoyed: ['annoyed', ['Ну хватит тыкать…', 'Мне же щекотно!', 'Это уже не смешно!']],
+  dizzy: ['dizzy', ['Ой… голова кружится…', 'Всё вертится!', 'Хватит, я сейчас упаду!']],
+  angry: ['angry', ['Всё, я обиделась!', 'Сейчас рассержусь по-настоящему!']],
+  hug: ['hug', ['Обнимашки!', 'Тепло-тепло…', 'Мне так приятно!']],
+  fling: ['spin', ['Вжух!', 'Ух, быстро!', 'Я лечу!']],
+  unplug: ['sigh', ['Отключила от зарядки… ладно.', 'Без провода свободнее, да?']]
+};
+function emoteLine(k) {
+  const e = EM[k];
+  if (!e) return;
+  if (bubbleOn || thinking) { playFun(e[0], SEC[e[0]] || 2000); return; }
+  say(e[1][Math.floor(Math.random() * e[1].length)], e[0]);
+}
+miku.on('emote', (k, text) => {
+  if (k === 'greet') { const h = new Date().getHours(); say(text || 'Привет!', h >= 5 && h < 11 ? 'stretch' : h >= 11 && h < 18 ? 'wave' : h >= 18 && h < 23 ? 'happy' : 'sleepy'); }
+  else if (k === 'plug') playFun('sparkle', 3000);
+  else if (k === 'unplug') emoteLine('unplug');
+  else if (k === 'sleepy') playFun('sleepy', 2300);
+  else if (k === 'begin') playFun('excited', 1600);
+  else if (k === 'success') playFun('proud', 2200);
+  else if (k === 'fail') playFun('cry', 2600);
+});
 miku.on('status', (st, detail) => {
   thinking = st !== 'idle'; wake();
-  chip.textContent = detail || (st === 'thinking' ? 'думаю' : ''); chip.classList.toggle('on', thinking); place();
+  chip.textContent = detail || (st === 'thinking' ? 'думаю' : ''); chip.classList.toggle('on', thinking); stopBtn.style.display = thinking ? 'block' : 'none'; place(); scheduleShape();
 });
 
 // ───────────── ввод ─────────────
@@ -379,7 +493,14 @@ const act = {
 
 // ───────────── жизнь маскота ─────────────
 function wake() { lastAct = now(); if (sleeping) { sleeping = false; playFun('surprised', 900); } }
-setInterval(() => { if (!sleeping && !thinking && !talking && !ringOpen && !inputOpen && !bubbleOn && !dragging && now() - lastAct > 60000) sleeping = true; }, 1000);
+let sleepUntil = 0;
+setInterval(() => {
+  if (!sleeping && !thinking && !talking && !ringOpen && !inputOpen && !bubbleOn && !dragging && now() - lastAct > 60000) { sleeping = true; sleepUntil = now() + 50000 + Math.random() * 100000; }
+  else if (sleeping && now() > sleepUntil) {
+    sleeping = false; lastAct = now() - 20000; playFun('stretch', 1300);
+    if (Math.random() < .5) setTimeout(() => { if (!bubbleOn && !thinking) say(['Ой, я немного вздремнула!', 'Хм? Я проснулась!', 'Потянулась и проснулась!', 'Не спится… давай что-нибудь поделаем?'][Math.floor(Math.random() * 4)], 'happy'); }, 900);
+  }
+}, 1000);
 (function blinkLoop() { blinkUntil = now() + 140; setTimeout(blinkLoop, 2500 + Math.random() * 3500); })();
 setInterval(() => {
   if (sleeping || thinking || talking || ringOpen || inputOpen || bubbleOn || dragging || (tmpId && now() < tmpUntil)) return;
@@ -393,13 +514,14 @@ setInterval(async () => {
   nextChat = now() + 240000 + Math.random() * 360000; say(await miku.invoke('line', 'idle'), 'happy');
 }, 10000);
 
-miku.on('cfg-changed', async () => { cfg = await miku.invoke('cfg:get'); clampMascot(); place(); if (ringOpen) buildRing(); });
+miku.on('cfg-changed', async () => { cfg = await miku.invoke('cfg:get'); clampMascot(); place(); if (ringOpen) buildRing(); geoms.clear(); updateHat(); });
 Voice.load(); miku.on('voice-changed', () => Voice.load());
-miku.on('model-changed', async () => { await loadPack(); say(await miku.invoke('line', 'modelChanged'), 'happy'); });
-miku.on('sleep', () => { sleeping = !sleeping; if (!sleeping) wake(); });
+miku.on('model-changed', async () => { geoms.clear(); await loadPack(); say(await miku.invoke('line', 'modelChanged'), 'happy'); });
+miku.on('sleep', () => { sleeping = !sleeping; if (sleeping) sleepUntil = Infinity; else wake(); });
 const p0 = cfg.pos;
 cx = p0 ? p0.x : W() - SIZE() / 2 - 70; cy = p0 ? p0.y : H() - SIZE() / 2 - 50; clampMascot();
 if (cfg.shapeMode !== 'shape') setIgnore(true);
+try { hatKind = await miku.invoke('hat:kind'); } catch (_) {}
 await loadPack(); place();
 requestAnimationFrame(frame);
 setTimeout(async () => say(await miku.invoke('line', 'greet'), 'wave'), 1400);

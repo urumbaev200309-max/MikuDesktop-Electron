@@ -11,7 +11,7 @@ const META = {
   fs_open: ['apps', 'открыть файл'], fs_reveal: ['apps', 'показать в папке'], win_list: ['apps', 'список окон'], win_focus: ['apps', 'переключить окно'],
   clip_read: ['system', 'чтение буфера обмена'], clip_write: ['system', 'запись в буфер обмена'], notify: ['system', 'уведомление'], volume: ['system', 'громкость'],
   sys_info: ['system', 'сведения о системе'], proc_list: ['system', 'список процессов'], proc_kill: ['system', 'завершение процесса', true],
-  remind: ['system', 'напоминание'], art: ['files_write', 'рисунок (SVG)'], screen_info: ['system', 'сведения об экранах'], lock: ['power', 'блокировка экрана'], web_get: ['network', 'чтение страницы'], web_search: ['network', 'поиск в интернете']
+  remind: ['system', 'напоминание'], engine: [null, 'движок модуля'], art: ['files_write', 'рисунок (SVG)'], screen_info: ['system', 'сведения об экранах'], lock: ['power', 'блокировка экрана'], web_get: ['network', 'чтение страницы'], web_search: ['network', 'поиск в интернете']
 };
 const EXEC_EXT = /\.(exe|bat|cmd|msi|ps1|vbs|js|jar|sh|app|lnk|scr|com|appimage|desktop|deb|rpm)$/i;
 const PROTECTED_PROC = /^(system|svchost|csrss|winlogon|wininit|services|lsass|explorer|dwm|init|systemd|xorg|xwayland|cinnamon|gnome-shell|plasmashell|kwin.*|login|sshd|electron|miku)(\.exe)?$/i;
@@ -36,7 +36,7 @@ class Tools {
     const m = META[step.action]; if (!m) return { ok: false, out: 'неизвестный инструмент' };
     const P = this.d.perms; const desc = `${m[1]}: ${clip(step.text || step.target || '', 90)}`;
     try {
-      if (!(await P.check(m[0], desc, this.needsEach(step)))) { P.audit(step.action, step.text, 'отказано'); return { ok: false, out: 'пользователь не разрешил или категория запрещена' }; }
+      if (m[0] && !(await P.check(m[0], desc, this.needsEach(step)))) { P.audit(step.action, step.text, 'отказано'); return { ok: false, out: 'пользователь не разрешил или категория запрещена' }; }
       const r = await this._do(step);
       P.audit(step.action, step.text || step.target, r.ok ? 'ok' : r.out);
       return r;
@@ -46,6 +46,7 @@ class Tools {
   async _do(s) {
     const P = this.d.perms, c = this.d.control, text = String(s.text || '');
     switch (s.action) {
+      case 'engine': return this.d.engines ? this.d.engines.run(s) : { ok: false, out: 'движки недоступны' };
       case 'fs_list': {
         const p = P.safePath(text || '~/Desktop'); const items = fs.readdirSync(p, { withFileTypes: true }).slice(0, 80);
         return { ok: true, out: items.map(i => { let sz = ''; if (i.isFile()) { try { sz = ' ' + Math.round(fs.statSync(path.join(p, i.name)).size / 1024) + 'КБ'; } catch (_) {} } return (i.isDirectory() ? i.name + '/' : i.name + sz); }).join('; ') || '(пусто)' };

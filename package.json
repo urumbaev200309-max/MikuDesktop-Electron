@@ -30,8 +30,7 @@
         "portable",
         "nsis"
       ],
-      "icon": "build/icon.png",
-      "artifactName": "${productName}-${version}-${target}.${ext}"
+      "icon": "build/icon.png"
     },
     "linux": {
       "target": [
@@ -50,7 +49,11 @@
       "oneClick": true,
       "perMachine": false,
       "deleteAppDataOnUninstall": false,
-      "runAfterFinish": true
+      "runAfterFinish": true,
+      "artifactName": "${productName}-${version}-Setup.${ext}"
+    },
+    "portable": {
+      "artifactName": "${productName}-${version}-Portable.${ext}"
     }
   }
 }

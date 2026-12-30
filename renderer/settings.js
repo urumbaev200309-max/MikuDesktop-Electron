@@ -17,7 +17,7 @@ const save = async (p) => { const r = await miku.invoke('cfg:save', p); Object.a
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const toast = (t) => { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 2400); };
 document.addEventListener('click', async (e) => { if (e.target && e.target.id === 'mai2') { await miku.invoke('models:aiprompt'); toast('Скопировано — вставь в любой чат ИИ и допиши персонажа'); } });
-const sw = (k, label, sub = '') => `<div class="row"><label>${label}${sub ? `<small>${sub}</small>` : ''}</label><div class="sw"><input type="checkbox" data-k="${k}" ${cfg[k] ? 'checked' : ''}><i></i></div></div>`;
+const sw = (k, label, sub = '') => `<div class="row"><label>${label}${sub ? `<small>${sub}</small>` : ''}</label><label class="sw"><input type="checkbox" data-k="${k}" ${cfg[k] ? 'checked' : ''}><i></i></label></div>`;
 document.addEventListener('click', (e) => {
   const b = e.target.closest('.btn'); if (!b) return;
   const r = document.createElement('span'), s = Math.max(b.offsetWidth, b.offsetHeight), rc = b.getBoundingClientRect();
@@ -178,8 +178,8 @@ P.agent = async () => {
   return `<h2>Агент и модули</h2><p class="sub">Как умно и как осторожно она работает.</p>
   <div class="card"><h3>Обучение</h3>${sw('learning', 'Учиться на ошибках', 'запоминает, что не сработало, и учитывает в следующий раз')}${sw('learnAI', 'Разбирать ошибки нейросетью', 'отправляет историю шагов провайдеру')}
   <div class="row"><label>Максимум шагов за задачу: <b id="msv">${cfg.maxSteps}</b><input type="range" min="5" max="50" data-k="maxSteps" value="${cfg.maxSteps}"></label></div></div>
-  <div class="card"><h3>Модули-движки</h3><p class="sub" style="margin:0 0 6px">Здесь думает настоящая программа, а не нейросеть: Мику только читает позицию с экрана и делает ход.</p>${ms.filter((m) => m.engine).map((m) => `<div class="mod" data-eng="${m.id}"><div><b>${esc(m.title)}</b><small>${esc(m.desc)}</small><div class="pbar" hidden><i></i></div><small class="pt"></small></div>${m.installed && m.on ? `<span class="tag ok">✓ установлен</span><button class="btn dng" data-un="${m.id}">Удалить</button><div class="sw"><input type="checkbox" data-mod="${m.id}" checked><i></i></div>` : m.installed ? `<div class="sw"><input type="checkbox" data-mod="${m.id}"><i></i></div>` : `<button class="btn pri" data-in="${m.id}">Установить</button>`}</div>`).join('')}</div>
-  <div class="card"><h3>Модули-навыки</h3>${ms.filter((m) => !m.engine).map((m) => `<div class="mod"><div><b>${esc(m.title)}</b><small>${esc(m.desc)}</small></div>${m.custom ? `<button class="btn dng" data-rm="${m.id}">Убрать</button>` : ''}<div class="sw"><input type="checkbox" data-mod="${m.id}" ${m.on ? 'checked' : ''}><i></i></div></div>`).join('')}
+  <div class="card"><h3>Модули-движки</h3><p class="sub" style="margin:0 0 6px">Здесь думает настоящая программа, а не нейросеть: Мику только читает позицию с экрана и делает ход.</p>${ms.filter((m) => m.engine).map((m) => `<div class="mod" data-eng="${m.id}"><div><b>${esc(m.title)}</b><small>${esc(m.desc)}</small><div class="pbar" hidden><i></i></div><small class="pt"></small></div>${m.installed && m.on ? `<span class="tag ok">✓ установлен</span><button class="btn dng" data-un="${m.id}">Удалить</button><label class="sw"><input type="checkbox" data-mod="${m.id}" checked><i></i></label>` : m.installed ? `<label class="sw"><input type="checkbox" data-mod="${m.id}"><i></i></label>` : `<button class="btn pri" data-in="${m.id}">Установить</button>`}</div>`).join('')}</div>
+  <div class="card"><h3>Модули-навыки</h3>${ms.filter((m) => !m.engine).map((m) => `<div class="mod"><div><b>${esc(m.title)}</b><small>${esc(m.desc)}</small></div>${m.custom ? `<button class="btn dng" data-rm="${m.id}">Убрать</button>` : ''}<label class="sw"><input type="checkbox" data-mod="${m.id}" ${m.on ? 'checked' : ''}><i></i></label></div>`).join('')}
   <div class="row"><button class="btn pri" id="mimp">Импорт модуля (.json)</button><button class="btn" id="mai">Скопировать промпт для ИИ</button></div></div>`;
 };
 P.agent.after = () => {
@@ -219,7 +219,7 @@ P.cal = async () => {
   <div class="row"><input type="text" id="evt" placeholder="Название: «Мой день рождения», «Маша», «Дедлайн»…"><select id="evk" style="max-width:190px"><option value="me">мой день рождения</option><option value="bday">день рождения друга</option><option value="event">событие</option></select></div>
   <div class="row"><label style="min-width:0;flex:none"><input type="checkbox" id="evy" checked> повторять каждый год</label><button class="btn pri" id="eva">＋ Добавить на этот день</button></div></div>
   <div class="card"><h3>Скоро</h3>${CAL.upcoming.length ? CAL.upcoming.map((u) => `<div class="item"><span>через ${u.in} дн. — ${esc(u.title)}</span></div>`).join('') : '<small>Ближайшие 60 дней без праздников.</small>'}</div>
-  <div class="card"><h3>Шапки</h3><div class="row"><label>Праздничные шапки на Мику<small>новогодняя с 20 декабря по 8 января, колпак — в твой день рождения</small></label><div class="sw"><input type="checkbox" id="hats" ${CAL.hats ? 'checked' : ''}><i></i></div></div></div>`;
+  <div class="card"><h3>Шапки</h3><div class="row"><label>Праздничные шапки на Мику<small>новогодняя с 20 декабря по 8 января, колпак — в твой день рождения</small></label><label class="sw"><input type="checkbox" id="hats" ${CAL.hats ? 'checked' : ''}><i></i></label></div></div>`;
 };
 P.cal.after = () => {
   document.querySelectorAll('.day').forEach((b) => b.onclick = () => { calSel = { m: calM, d: +b.dataset.d, y: calY }; render(); });

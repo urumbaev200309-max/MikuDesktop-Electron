@@ -30,7 +30,7 @@ textarea{min-height:90px;resize:vertical}
 .btn.pri{background:linear-gradient(135deg,var(--a),color-mix(in srgb,var(--a) 60%,#0aa));color:#042;border:0}
 .btn.dng{border-color:#a33;color:#ff8c8c}.btn.dng:hover{border-color:#f66}
 .btn .rip{position:absolute;border-radius:50%;background:rgba(255,255,255,.4);transform:scale(0);animation:rip .55s ease-out;pointer-events:none}@keyframes rip{to{transform:scale(4);opacity:0}}
-.sw{position:relative;width:46px;height:26px;flex:none}.sw input{display:none}
+.sw{position:relative;display:block;width:46px;height:26px;flex:none}.sw input{display:none}
 .sw i{position:absolute;inset:0;border-radius:26px;background:#0a2a30;border:1px solid var(--line);cursor:pointer;transition:.25s}
 .sw i::after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:var(--mut);transition:.25s cubic-bezier(.3,1.5,.5,1)}
 .sw input:checked+i{background:color-mix(in srgb,var(--a) 30%,#0a2a30);border-color:var(--a)}.sw input:checked+i::after{left:23px;background:var(--a);box-shadow:0 0 10px var(--a)}

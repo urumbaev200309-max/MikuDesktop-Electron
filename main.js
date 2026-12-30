@@ -86,9 +86,31 @@ function createMain() {
 // и неверно считает масштаб экрана) главный процесс сам проверяет, попал ли курсор в интерактивную область, и переключает
 // setIgnoreMouseEvents. Всё окно при этом рисуется целиком.
 const shapeMode = () => 'shape';
+const IS_LINUX = process.platform === 'linux';
 let hitRects = [{ x: 0, y: 0, width: 1, height: 1 }], hitLock = false, ignoreNow = null;
-function setIgnoreNow(v) { if (ignoreNow === v || !win || win.isDestroyed()) return; ignoreNow = v; try { win.setIgnoreMouseEvents(v, { forward: true }); } catch (_) {} }
+function applyLinuxShape() {
+  if (!win || win.isDestroyed()) return;
+  try {
+    win.setIgnoreMouseEvents(false);
+    if (hitLock) {
+      const b = win.getBounds();
+      win.setShape([{ x: 0, y: 0, width: Math.max(1, b.width), height: Math.max(1, b.height) }]);
+    } else {
+      win.setShape(hitRects.map(r => ({
+        x: Math.round(r.x), y: Math.round(r.y),
+        width: Math.max(1, Math.round(r.width)), height: Math.max(1, Math.round(r.height))
+      })));
+    }
+  } catch (_) {}
+}
+function setIgnoreNow(v) {
+  if (IS_LINUX) { applyLinuxShape(); return; }
+  if (ignoreNow === v || !win || win.isDestroyed()) return;
+  ignoreNow = v;
+  try { win.setIgnoreMouseEvents(v, { forward: true }); } catch (_) {}
+}
 function applyHit(x, y) {
+  if (IS_LINUX) return;
   if (hitLock) return setIgnoreNow(false);
   const inside = hitRects.some(r => r.round
     ? Math.hypot(x - (r.x + r.width / 2), y - (r.y + r.height / 2)) <= r.width / 2
@@ -98,6 +120,7 @@ function applyHit(x, y) {
 function shape(rects) {
   hitRects = rects.map(r => ({ x: r.x, y: r.y, width: r.width, height: r.height, round: !!r.round }));
   if (!win || win.isDestroyed()) return;
+  if (IS_LINUX) { applyLinuxShape(); return; }
   const p = screen.getCursorScreenPoint(), b = win.getBounds(); applyHit(p.x - b.x, p.y - b.y);
 }
 // Курсор опрашивается в главном процессе: окно с setShape не получает pointermove вне своей формы,
@@ -114,8 +137,8 @@ function startCursorPoll() {
   }, 25);
 }
 ipcMain.on('shape:set', (_e, rects) => shape(Array.isArray(rects) && rects.length ? rects : [{ x: 0, y: 0, width: 1, height: 1 }]));
-ipcMain.on('win:lock', (_e, v) => { hitLock = !!v; if (hitLock) setIgnoreNow(false); });
-ipcMain.on('win:ignore', (_e, v) => { try { win.setIgnoreMouseEvents(!!v, { forward: true }); } catch (_) {} });
+ipcMain.on('win:lock', (_e, v) => { hitLock = !!v; if (IS_LINUX) applyLinuxShape(); else if (hitLock) setIgnoreNow(false); });
+ipcMain.on('win:ignore', (_e, v) => { if (IS_LINUX) return; try { win.setIgnoreMouseEvents(!!v, { forward: true }); } catch (_) {} });
 ipcMain.handle('win:focus', () => { try { win.focus(); win.webContents.focus(); } catch (_) {} });
 ipcMain.handle('win:hide', () => win && win.hide());
 
